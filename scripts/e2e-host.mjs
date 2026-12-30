@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dsh-worldline 真机 boot 冒烟（e2e）：
+ * dsh-ngplus 真机 boot 冒烟（e2e）：
  *   隔离 DSH_HOME/HOME → pnpm pack 本仓库 → dsh plugin --profile web add <tarball>
  *   → dsh web --no-open --port <free> → 解析启动日志里的 token 换 HttpOnly cookie
  *   → HTTP 断言 boot / 客户端 bundle / host API / 鉴权 / 启动日志无插件报错。
@@ -41,7 +41,7 @@ const DSH_BIN_CANDIDATES = [
 ].filter(Boolean);
 
 const BOOT_TIMEOUT_MS = 120_000;
-const PLUGIN_NAME = "@xiaoyuyu6420/dsh-worldline";
+const PLUGIN_NAME = "@xiaoyuyu6420/dsh-ngplus";
 const results = [];
 let skipped = null;
 let bootProc = null;
@@ -275,8 +275,8 @@ async function main() {
   if (pnpm.status !== 0) return skip("PATH 里找不到 pnpm（pnpm pack 需要）");
   console.log(`[e2e-host] pnpm=${(pnpm.stdout || "").trim()}`);
 
-  home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-worldline-e2e-home-"));
-  packDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-worldline-e2e-pack-"));
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-e2e-home-"));
+  packDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-e2e-pack-"));
   console.log(`[e2e-host] 隔离 DSH_HOME=${home}`);
 
   // ---------- 1. pnpm pack ----------
@@ -347,7 +347,7 @@ async function main() {
     const comboUrl = new URL(ourCombo, `${base}/`);
     const comboRes = await fetch(comboUrl, { headers: cookie === "" ? {} : { cookie }, signal: AbortSignal.timeout(30_000) });
     const comboBody = await comboRes.text();
-    check("client bundle combo 可下载（200 且含本插件代码）", comboRes.ok && comboBody.includes("dsh-worldline"), `HTTP ${comboRes.status} len=${comboBody.length}`);
+    check("client bundle combo 可下载（200 且含本插件代码）", comboRes.ok && comboBody.includes("dsh-ngplus"), `HTTP ${comboRes.status} len=${comboBody.length}`);
     try {
       const { entries, plugin } = inspectClientBundle(comboBody);
       check(
@@ -366,7 +366,7 @@ async function main() {
   }
 
   // ---------- 5. Host 半区：路由注册 + 鉴权 + 真实请求 ----------
-  const apiPath = "/dsh-worldline/api/checkpoints";
+  const apiPath = "/dsh-ngplus/api/checkpoints";
   const postRes = await fetch(`${base}${apiPath}`, authed({
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -377,7 +377,7 @@ async function main() {
   let postJson;
   try { postJson = JSON.parse(postBody); } catch { /* 下面断言会报 */ }
   check(
-    "POST /dsh-worldline/api/checkpoints 返回 200 且 tracking:false（host 半区 apply() 真的跑了）",
+    "POST /dsh-ngplus/api/checkpoints 返回 200 且 tracking:false（host 半区 apply() 真的跑了）",
     postRes.status === 200 && postJson?.ok === true && postJson?.value?.tracking === false,
     `HTTP ${postRes.status} body=${postBody.slice(0, 300)}`,
   );
@@ -387,7 +387,7 @@ async function main() {
   let getJson;
   try { getJson = JSON.parse(getBody); } catch { /* 下面断言会报 */ }
   check(
-    "GET /dsh-worldline/api/checkpoints 返回 405（路由已注册，不是 fallback 404）",
+    "GET /dsh-ngplus/api/checkpoints 返回 405（路由已注册，不是 fallback 404）",
     getRes.status === 405 && getJson?.error?.code === "method-error",
     `HTTP ${getRes.status} body=${getBody.slice(0, 200)}`,
   );
@@ -400,7 +400,7 @@ async function main() {
   });
   check("无 cookie 调 API 返回 401（鉴权 fail-closed）", unauthRes.status === 401, `HTTP ${unauthRes.status}`);
 
-  const unknownRes = await fetch(`${base}/dsh-worldline/api/nope`, authed({
+  const unknownRes = await fetch(`${base}/dsh-ngplus/api/nope`, authed({
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
@@ -410,14 +410,14 @@ async function main() {
 
   // ---------- 6. 启动日志：无插件报错 / slot crash ----------
   const bootLog = fs.readFileSync(bootLogPath, "utf8");
-  const pluginLines = bootLog.split("\n").filter((line) => line.includes("dsh-worldline"));
+  const pluginLines = bootLog.split("\n").filter((line) => line.includes("dsh-ngplus"));
   const errorish = bootLog
     .split("\n")
     .filter((line) => /slot entry crashed|failed to compose|client bundles not found|plugin .*failed|加载.*失败/i.test(line));
   const pluginErrorish = pluginLines.filter((line) => /error|fail|crash|exception|throw/i.test(line));
   check("启动日志无 slot crash / client 组合失败", errorish.length === 0, errorish.slice(0, 5).join("\n"));
-  check("启动日志无 dsh-worldline 报错行", pluginErrorish.length === 0, pluginErrorish.slice(0, 5).join("\n"));
-  if (pluginLines.length > 0) warn("启动日志提到 dsh-worldline（请人工确认非报错）", pluginLines.slice(0, 5).join(" | "));
+  check("启动日志无 dsh-ngplus 报错行", pluginErrorish.length === 0, pluginErrorish.slice(0, 5).join("\n"));
+  if (pluginLines.length > 0) warn("启动日志提到 dsh-ngplus（请人工确认非报错）", pluginLines.slice(0, 5).join(" | "));
 
   // ---------- 7. 进程仍存活 ----------
   check("dsh web 进程仍在运行（boot 后未退出）", bootProc !== null && bootProc.exitCode === null);

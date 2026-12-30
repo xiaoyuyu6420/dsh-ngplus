@@ -1,7 +1,7 @@
 name: Release
 
 # 推送 v* tag → 跑离线门禁 → 打包 tarball → 创建/更新 GitHub Release 并挂资产
-# dsh-worldline-<version>.tgz。npm 不可用时,这是主要的可安装分发渠道
+# dsh-ngplus-<version>.tgz。npm 不可用时,这是主要的可安装分发渠道
 # (README / 插件市场条目里的 tarball 字段都指向它)。
 
 on:
@@ -50,9 +50,9 @@ jobs:
           fi
           mkdir -p dist
           npm pack --pack-destination dist
-          cp "dist/xiaoyuyu6420-dsh-worldline-$version.tgz" "dist/dsh-worldline-$version.tgz"
+          cp "dist/xiaoyuyu6420-dsh-ngplus-$version.tgz" "dist/dsh-ngplus-$version.tgz"
           ls -l dist
-          echo "TARBALL=dist/dsh-worldline-$version.tgz" >> "$GITHUB_ENV"
+          echo "TARBALL=dist/dsh-ngplus-$version.tgz" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Create or update GitHub Release
@@ -64,5 +64,5 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$TARBALL" --clobber
           else
-            gh release create "$tag" "$TARBALL" --title "dsh-worldline $VERSION" --generate-notes
+            gh release create "$tag" "$TARBALL" --title "dsh-ngplus $VERSION" --generate-notes
           fi

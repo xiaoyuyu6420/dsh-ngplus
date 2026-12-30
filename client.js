@@ -1,4 +1,4 @@
-// Client half of @xiaoyuyu6420/dsh-worldline (crash-hardened).
+// Client half of @xiaoyuyu6420/dsh-ngplus (crash-hardened).
 //
 // Rendering contract: this plugin MUST NOT crash a host slot. Any uncaught
 // throw inside a slot renderer makes DSH log `slot entry crashed in '<slot>'`
@@ -15,13 +15,13 @@
 // prompt via `session.prompt([{ type: "text", text }], "queue")`,
 // create accepts `{ workspaceId }` or `{ cwd }`.
 window.__ModuleLoader__.load({
-  id: "@xiaoyuyu6420/dsh-worldline",
+  id: "@xiaoyuyu6420/dsh-ngplus",
   factory(require) {
     const React = require("react");
     const { useState, useEffect, useRef, useCallback, Component } = React;
     const h = React.createElement;
 
-    const NS = "dsh-worldline";
+    const NS = "dsh-ngplus";
 
     const ZH = {
       rollback: "回退到此",
@@ -155,7 +155,7 @@ window.__ModuleLoader__.load({
 
     /** Run a pure-ish computation; on throw, return `fallback` instead of crashing the slot. */
     function safeCompute(fallback, fn) {
-      try { return fn(); } catch (error) { console.error("[dsh-worldline] compute failed:", error); return fallback; }
+      try { return fn(); } catch (error) { console.error("[dsh-ngplus] compute failed:", error); return fallback; }
     }
 
     /** Run an async flow; never throws — always resolves to { ok, value?, message? }. */
@@ -165,7 +165,7 @@ window.__ModuleLoader__.load({
         return { ok: true, value };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error("[dsh-worldline] action failed:", error);
+        console.error("[dsh-ngplus] action failed:", error);
         return { ok: false, message };
       }
     }
@@ -198,7 +198,7 @@ window.__ModuleLoader__.load({
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     async function callApi(method, payload) {
-      const res = await fetch(`/dsh-worldline/api/${method}`, {
+      const res = await fetch(`/dsh-ngplus/api/${method}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload)
@@ -206,7 +206,7 @@ window.__ModuleLoader__.load({
       let body = null;
       try { body = await res.json(); } catch {}
       if (body === null || body.ok !== true) {
-        throw new Error(body?.error?.message ?? `dsh-worldline ${method} failed (HTTP ${res.status})`);
+        throw new Error(body?.error?.message ?? `dsh-ngplus ${method} failed (HTTP ${res.status})`);
       }
       return body.value;
     }
@@ -329,7 +329,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---- input history ----
-    function historyKey(sessionId) { return `dsh-worldline.history.${sessionId}`; }
+    function historyKey(sessionId) { return `dsh-ngplus.history.${sessionId}`; }
     function loadHistory(sessionId) {
       const arr = readStore(historyKey(sessionId), []);
       if (!Array.isArray(arr)) return [];
@@ -365,7 +365,7 @@ window.__ModuleLoader__.load({
     function setDraftNow(sessionId, text) { void setDraftOn(pluginCtx, sessionId, text); }
 
     // ---- starred ----
-    function starsKey(sessionId) { return `dsh-worldline.stars.${sessionId}`; }
+    function starsKey(sessionId) { return `dsh-ngplus.stars.${sessionId}`; }
     function loadStars(sessionId) {
       const arr = readStore(starsKey(sessionId), []);
       if (!Array.isArray(arr)) return [];
@@ -515,7 +515,7 @@ window.__ModuleLoader__.load({
         this.state = { crashed: false };
       }
       static getDerivedStateFromError() { return { crashed: true }; }
-      componentDidCatch(error) { console.error(`[dsh-worldline] slot entry crashed (${this.props.label ?? "slot"}):`, error); }
+      componentDidCatch(error) { console.error(`[dsh-ngplus] slot entry crashed (${this.props.label ?? "slot"}):`, error); }
       render() {
         if (this.state.crashed) return null;
         return this.props.children ?? null;
@@ -738,7 +738,7 @@ window.__ModuleLoader__.load({
       const panelSurface = { background: "var(--dsw-alias-bg-layer-2, #fff)", boxShadow: "0 6px 18px rgba(0, 0, 0, 0.14)", borderRadius: "8px" };
 
       return h("div",
-        { ref: anchorRef, "data-action-ongoing": hasPopover ? "1" : undefined, style: { display: "inline-flex", alignItems: "center", margin: "0 0 0 4px", order: 999 }, "data-dsh-worldline-actions": `t${info.turn}` },
+        { ref: anchorRef, "data-action-ongoing": hasPopover ? "1" : undefined, style: { display: "inline-flex", alignItems: "center", margin: "0 0 0 4px", order: 999 }, "data-dsh-ngplus-actions": `t${info.turn}` },
         h("div", { style: { display: "flex", alignItems: "center", gap: 8, height: 28 } },
           h("button", {
             type: "button", className: "rc-icon-btn", disabled: busy,
@@ -750,7 +750,7 @@ window.__ModuleLoader__.load({
           h("button", { type: "button", className: "rc-icon-btn", title: t("copyMarkdown"), "aria-label": t("copyMarkdown"), onClick: () => void onCopy() }, h(CopyIcon)),
           h("button", { type: "button", className: "rc-icon-btn", style: starred ? { color: "var(--dsw-alias-label-secondary)" } : undefined, title: starred ? t("starRemove") : t("star"), "aria-label": starred ? t("starRemove") : t("star"), onClick: onStar }, h(StarIcon, { filled: starred }))
         ),
-        hasPopover ? h("div", { ref: floatRef, "data-dsh-worldline-float": "1", style: { position: "fixed", zIndex: 1000, left: floatPos !== null ? floatPos.left : -9999, top: floatPos !== null ? floatPos.top : -9999, ...popover } },
+        hasPopover ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", style: { position: "fixed", zIndex: 1000, left: floatPos !== null ? floatPos.left : -9999, top: floatPos !== null ? floatPos.top : -9999, ...popover } },
         editing ? h("div", { style: { ...chip, ...panelSurface, flexDirection: "column", alignItems: "stretch", gap: 6, padding: "6px 8px", border: "1px solid var(--dsw-alias-border-l1, #333)", width: 380, maxWidth: "70vw" } },
           h("textarea", {
             value: editText, onChange: (e) => setEditText(e.target.value), rows: 3, autoFocus: true, placeholder: t("editPlaceholder"),
@@ -769,7 +769,7 @@ window.__ModuleLoader__.load({
             h("input", { type: "checkbox", checked: restoreFiles, onChange: (e) => setRestoreFiles(e.target.checked) }),
             t("restoreFiles")),
           restoreFiles
-            ? h("span", { style: { fontSize: 12, opacity: 0.75 }, "data-dsh-worldline-preview": "1" },
+            ? h("span", { style: { fontSize: 12, opacity: 0.75 }, "data-dsh-ngplus-preview": "1" },
                 preview === null
                   ? t("rollbackPreviewChecking")
                   : preview.ok === false
@@ -793,7 +793,7 @@ window.__ModuleLoader__.load({
 
     // ---- composer toolbar ----
 
-    const PHRASES_KEY = "dsh-worldline.phrases";
+    const PHRASES_KEY = "dsh-ngplus.phrases";
     function loadPhrases() {
       const arr = readStore(PHRASES_KEY, []);
       return Array.isArray(arr) ? arr.filter((s) => typeof s === "string" && s !== "") : [];
@@ -822,7 +822,7 @@ window.__ModuleLoader__.load({
     // ---- composer quick menu ----
     // 原本这里有 5 个无文字小图标（提示词 / 继续 / 历史 / 收藏 / 心情）。反馈「看不懂、很乱」后
     // 收成一个带文字的「快捷 ▾」按钮 + 菜单：每项都有文字标签，不再占一排。
-    const REST_ENABLED_KEY = "dsh-worldline.restEnabled";
+    const REST_ENABLED_KEY = "dsh-ngplus.restEnabled";
     function restEnabled() { return readStore(REST_ENABLED_KEY, true) !== false; }
     function setRestEnabled(on) { writeStore(REST_ENABLED_KEY, on); }
 
@@ -832,7 +832,7 @@ window.__ModuleLoader__.load({
     const REST_DEFAULT_MS = 45 * 60 * 1000;
     const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)] ?? arr[0];
     function restIntervalMs() {
-      const raw = safeCompute(null, () => localStorage.getItem("dsh-worldline.restIntervalMs"));
+      const raw = safeCompute(null, () => localStorage.getItem("dsh-ngplus.restIntervalMs"));
       const v = Number(raw);
       if (Number.isFinite(v) && v >= 60 * 1000) return v;
       return REST_DEFAULT_MS;
@@ -982,7 +982,7 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         pluginCtx = ctx;
 
-        ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), "dsh-worldline: locale");
+        ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), "dsh-ngplus: locale");
 
         ctx.effect(() => {
           const style = document.createElement("style");
@@ -995,14 +995,14 @@ window.__ModuleLoader__.load({
           ].join("");
           document.head.appendChild(style);
           return () => style.remove();
-        }, "dsh-worldline: icon styles");
+        }, "dsh-ngplus: icon styles");
 
         ctx.slots.inject("conversation.chat.assistant-actions", () => ctx.slots.register({
-          name: "conversation.chat.assistant-actions", id: "dsh-worldline-actions", order: 100, locale: NS, inject: (sessionId) => ({ sessionId })
+          name: "conversation.chat.assistant-actions", id: "dsh-ngplus-actions", order: 100, locale: NS, inject: (sessionId) => ({ sessionId })
         }, (p) => guardSlot("conversation.chat.assistant-actions", TurnActions({ ...p, ctx }))));
 
         ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
-          name: "conversation.input.left", id: "dsh-worldline-quick", order: 90, locale: NS, inject: (sessionId) => ({ sessionId })
+          name: "conversation.input.left", id: "dsh-ngplus-quick", order: 90, locale: NS, inject: (sessionId) => ({ sessionId })
         }, (p) => guardSlot("conversation.input.left", QuickMenu({ ...p, ctx }))));
 
         ctx.effect(() => {
@@ -1033,7 +1033,7 @@ window.__ModuleLoader__.load({
           };
           document.addEventListener("keydown", onKey, true);
           return () => document.removeEventListener("keydown", onKey, true);
-        }, "dsh-worldline: input history keys");
+        }, "dsh-ngplus: input history keys");
       }
     };
   }

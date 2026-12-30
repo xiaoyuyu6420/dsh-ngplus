@@ -1,4 +1,4 @@
-// Host half of @xiaoyuyu6420/dsh-worldline.
+// Host half of @xiaoyuyu6420/dsh-ngplus.
 // Per-turn workspace checkpoints (CAS blobs) + a restore HTTP API.
 // DSH 0.3.x: webServer routes default to `auth: "required"` (WebServer runs the
 // `webserver/authorize` waterfall before the handler and passes the admitted
@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 
-const name = "dsh-worldline";
+const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
 
 const DEFAULT_IGNORE_NAMES = [
@@ -154,7 +154,7 @@ async function walkWorkspace(root, options = {}, previousFiles) {
         continue;
       }
       try { files[rel] = { sha: await hashFile(absolute), size: info.size, mtimeMs: info.mtimeMs }; }
-      catch { logger.warn?.(`[dsh-worldline] hash failed: ${rel}`); }
+      catch { logger.warn?.(`[dsh-ngplus] hash failed: ${rel}`); }
     }
   };
   await walk(rootAbs);
@@ -204,7 +204,7 @@ class CheckpointStore {
     if (size > this.options.blobSizeCap) return false;
     await this.loadBlobBytes();
     if (this.totalBlobBytes + size > this.options.maxTotalBlobBytes) {
-      this.options.logger.warn?.(`[dsh-worldline] blob storage over limit (${this.options.maxTotalBlobBytes} bytes), skipped ${sha}`);
+      this.options.logger.warn?.(`[dsh-ngplus] blob storage over limit (${this.options.maxTotalBlobBytes} bytes), skipped ${sha}`);
       return false;
     }
     if (await this.hasBlob(sha)) return true;
@@ -360,7 +360,7 @@ function dshHome() {
   if (env !== undefined && env.trim() !== "") return resolve(env);
   return join(homedir(), ".dsh");
 }
-function storageRoot() { return join(dshHome(), "storages", "dsh-worldline"); }
+function storageRoot() { return join(dshHome(), "storages", "dsh-ngplus"); }
 
 async function loadConfig() {
   try {
@@ -529,12 +529,12 @@ function apply(ctx) {
             await store.recordTurn(event.data.turn, event.seq);
           }
         } catch (error) {
-          ctx.logger?.warn?.(`dsh-worldline: checkpoint failed for ${sessionId}: ${String(error)}`);
+          ctx.logger?.warn?.(`dsh-ngplus: checkpoint failed for ${sessionId}: ${String(error)}`);
         }
       });
     });
     return off;
-  }, "dsh-worldline: session checkpoint feed");
+  }, "dsh-ngplus: session checkpoint feed");
 
   async function autoCommitFor(sessionId, turn) {
     const cfg = await config();
@@ -553,7 +553,7 @@ function apply(ctx) {
     const workTreePrefix = await runGit(root, ["rev-parse", "--show-prefix"]);
     if (!workTreePrefix.ok) return;
     if (workTreePrefix.stdout.trim() !== "") {
-      warnOnce(`git-root:${sessionId}`, `dsh-worldline: git auto-commit skipped in ${root}: not the repository root`);
+      warnOnce(`git-root:${sessionId}`, `dsh-ngplus: git auto-commit skipped in ${root}: not the repository root`);
       return;
     }
     // Never conclude a user's in-progress merge/rebase/cherry-pick/revert/bisect.
@@ -562,21 +562,21 @@ function apply(ctx) {
     const gitDirAbs = resolve(root, gitDir.stdout.trim());
     for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"]) {
       if (await pathExists(join(gitDirAbs, marker))) {
-        warnOnce(`git-op:${sessionId}:${marker}`, `dsh-worldline: git auto-commit skipped in ${root}: ${marker} present`);
+        warnOnce(`git-op:${sessionId}:${marker}`, `dsh-ngplus: git auto-commit skipped in ${root}: ${marker} present`);
         return;
       }
     }
     // Stay inside the workspace: pathspecs keep both the status check and the
     // commit from touching anything the user staged outside of it.
     const status = await runGit(root, ["status", "--porcelain", "--", "."]);
-    if (!status.ok) { ctx.logger?.warn?.(`dsh-worldline: git status failed in ${root}`); return; }
+    if (!status.ok) { ctx.logger?.warn?.(`dsh-ngplus: git status failed in ${root}`); return; }
     if (status.stdout.trim() === "") return;
     const added = await runGit(root, ["add", "-A", "--", "."]);
-    if (!added.ok) { ctx.logger?.warn?.(`dsh-worldline: git add failed in ${root}: ${added.stderr.trim()}`); return; }
+    if (!added.ok) { ctx.logger?.warn?.(`dsh-ngplus: git add failed in ${root}: ${added.stderr.trim()}`); return; }
     const prefix = cfg.gitCommitPrefix ?? "dsh: checkpoint before turn";
     const message = turn !== undefined ? `${prefix} ${turn}` : prefix;
     const committed = await runGit(root, ["commit", "-m", message, "--", "."]);
-    if (!committed.ok) ctx.logger?.warn?.(`dsh-worldline: git commit failed in ${root}: ${committed.stderr.trim()}`);
+    if (!committed.ok) ctx.logger?.warn?.(`dsh-ngplus: git commit failed in ${root}: ${committed.stderr.trim()}`);
   }
 
   ctx.effect(() => {
@@ -585,11 +585,11 @@ function apply(ctx) {
       if (event.type !== "turn/start") return;
       const sessionId = session.header?.id ?? session.id;
       void enqueueGit(sessionId, () => autoCommitFor(sessionId, event.data?.turn).catch((error) => {
-        ctx.logger?.warn?.(`dsh-worldline: git auto-commit failed for ${sessionId}: ${String(error)}`);
+        ctx.logger?.warn?.(`dsh-ngplus: git auto-commit failed for ${sessionId}: ${String(error)}`);
       }));
     });
     return off;
-  }, "dsh-worldline: git auto-commit");
+  }, "dsh-ngplus: git auto-commit");
 
   // Drop per-session bookkeeping so a long-lived host does not retain one store
   // and two promise chains per session forever. Pending tasks keep their own
@@ -606,7 +606,7 @@ function apply(ctx) {
       }
     });
     return off;
-  }, "dsh-worldline: session cleanup");
+  }, "dsh-ngplus: session cleanup");
 
   async function liveEventsOf(live) {
     try {
@@ -675,7 +675,7 @@ function apply(ctx) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: "prefix",
-    path: "/dsh-worldline/api",
+    path: "/dsh-ngplus/api",
     // 0.3.x: "required" is the default policy; the WebServer runs the
     // webserver/authorize waterfall (token cookie check) before this handler
     // and hands us the admitted Peer as the third argument. Fail closed if the
@@ -688,7 +688,7 @@ function apply(ctx) {
       }
       if (req.method !== "POST") { sendJson(res, 405, { ok: false, error: { code: "method-error", message: "method not allowed" } }); return; }
       const url = new URL(req.url ?? "/", "http://dsh.internal");
-      const method = url.pathname.startsWith("/dsh-worldline/api/") ? url.pathname.slice("/dsh-worldline/api/".length) : undefined;
+      const method = url.pathname.startsWith("/dsh-ngplus/api/") ? url.pathname.slice("/dsh-ngplus/api/".length) : undefined;
       if (method === undefined || method.includes("/")) { sendJson(res, 404, { ok: false, error: { code: "not-found", message: "unknown method" } }); return; }
       const handler = Object.hasOwn(api, method) ? api[method] : undefined;
       if (handler === undefined) { sendJson(res, 404, { ok: false, error: { code: "not-found", message: `unknown method "${method}"` } }); return; }
@@ -703,7 +703,7 @@ function apply(ctx) {
         sendError(res, error);
       }
     }
-  }), "dsh-worldline: /dsh-worldline/api routes");
+  }), "dsh-ngplus: /dsh-ngplus/api routes");
 }
 
 export { apply, inject, name };

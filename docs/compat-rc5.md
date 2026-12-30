@@ -3,7 +3,7 @@
 - 复核人:Lead
 - 时间:2026-10-30(Asia/Shanghai)
 - 触发:用户告知「新版本了」
-- 对象:`/Users/xiao/Desktop/dsh/dsh-worldline` @ `fd13824`(rc.2 上完成验收的同一份代码,未改动)
+- 对象:`/Users/xiao/Desktop/dsh/dsh-ngplus` @ `fd13824`(rc.2 上完成验收的同一份代码,未改动)
 
 ## 0. 结论
 
@@ -45,7 +45,7 @@
 | H1 | `session.snapshotEvents(from,to)` / `ownEvents()` / `eventAt(seq)` | `liveEventsOf()` 取 live 会话完整日志(含 fork 继承前缀) | `dsh-session/lib/index.js:1452`(snapshotEvents)、`:1466`(ownEvents)、`:1440`(eventAt) | 存在(**deprecated**) |
 | H2 | `sessionPersistence.open(id,'read')` / `stat(id)` / `handle.read()` | 冷会话(fork 前缀/重启后)还原 | `dsh-session-persistence-jsonl/lib/index.js:2488`(open)、`:2570`(stat)、`:63`(read);README 明确 `read()` 返回 `{ eventState, events }` | 存在 |
 | H3 | `connection.requestRejection(request)` | API fail-closed 鉴权 | `dsh-client-connection/lib/index.js:737` | 存在 |
-| H4 | `webServer.register({kind:'prefix'|'exact', path, handler})` | `/dsh-worldline/api` 路由 | `dsh-host-webserver/lib/index.js:327-328`(exact/prefix 两张表)、`:500-502`(最长前缀优先);rc.5 真机 e2e 断言 405/404 通过 | 存在 |
+| H4 | `webServer.register({kind:'prefix'|'exact', path, handler})` | `/dsh-ngplus/api` 路由 | `dsh-host-webserver/lib/index.js:327-328`(exact/prefix 两张表)、`:500-502`(最长前缀优先);rc.5 真机 e2e 断言 405/404 通过 | 存在 |
 | H5 | fork RPC `{sessionId, atSeq?, allowMigration?}`,atSeq 为**闭区间切点** | 回退 = 从上一轮 `turn/end.seq` 处分叉 | `dsh-api-session-controller/lib/index.js:844-871`(:870 `boundary = atSeq ?? latestCompletedPrefixBoundary(...)`);`typert.host.js:1601` jsonSchema 含 atSeq | 存在 |
 | H6 | create RPC 同时接受 `workspaceId` 与 `cwd`(互斥) | 首问回退(baseline)时新建会话 | `typert.host.js:1535`(两字段 + 描述)、`:230`(cwd) | 存在 |
 | H7 | `archiveSession(sessionId, options?)` 字符串签名 | 回退后归档父会话 | `dsh-client-ui-workspace/lib/client.js:1542`;官方调用点 `:184` | 存在 |
@@ -96,7 +96,7 @@ rc.5 行为的是 `e2e-host`:它在隔离 `DSH_HOME`/`HOME` 下用 rc.5 的 CLI 
 
 | 级别 | 项 | 说明 |
 |---|---|---|
-| 中 | 真实桌面 UI 交互仍未点按 | 同 `docs/final-verify.md` L1:不重启用户正在用的 DSH,无法点按;桌面 fetch bridge 转发 `/dsh-worldline/api/*` 仍未实测 |
+| 中 | 真实桌面 UI 交互仍未点按 | 同 `docs/final-verify.md` L1:不重启用户正在用的 DSH,无法点按;桌面 fetch bridge 转发 `/dsh-ngplus/api/*` 仍未实测 |
 | 中 | 同步事件读取族 deprecated | 见 §0.1;升级宿主前先跑 `scripts/check-runtime-contract.mjs`(H1 变红即需迁移) |
 | 低 | rc.5 新增 `dsh-workspace-changes` | 不替代本插件;可作未来增强(§0.2) |
 | 低 | fork/新建会话的官方入口语义 | 官方 `forkSession` 不传 atSeq(取最近完成轮前缀);若某天宿主收紧为「不允许多带 atSeq」需重新复核(当前 jsonSchema 明确允许) |

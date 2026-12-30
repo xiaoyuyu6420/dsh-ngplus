@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dsh-worldline 真机闭环（turn → checkpoint → restore）：
+ * dsh-ngplus 真机闭环（turn → checkpoint → restore）：
  *   隔离 DSH_HOME/HOME → pnpm pack → dsh plugin --profile web add <tarball>
  *   → 本地假模型端点（Anthropic Messages SSE）→ dsh web --no-open --port <free>
  *   → token→cookie → RPC session/create + session/prompt 跑真实两轮
@@ -54,7 +54,7 @@ const DSH_BIN_CANDIDATES = [
   "dsh",
 ].filter(Boolean);
 
-const PLUGIN_NAME = "@xiaoyuyu6420/dsh-worldline";
+const PLUGIN_NAME = "@xiaoyuyu6420/dsh-ngplus";
 const BOOT_TIMEOUT_MS = 120_000;
 const TURN_TIMEOUT_MS = 90_000;
 
@@ -355,7 +355,7 @@ async function waitBoot(base, timeoutMs = BOOT_TIMEOUT_MS) {
 }
 
 // ---------------------------------------------------------------------------
-// 两条 HTTP 通道：宿主 Typert RPC（/api/<endpoint>）与插件 API（/dsh-worldline/api/<method>）
+// 两条 HTTP 通道：宿主 Typert RPC（/api/<endpoint>）与插件 API（/dsh-ngplus/api/<method>）
 // ---------------------------------------------------------------------------
 
 function authHeaders(extra = {}) {
@@ -388,7 +388,7 @@ async function rpc(endpoint, args, timeoutMs = 30_000) {
 
 async function pluginApi(method, payload, timeoutMs = 30_000) {
   const base = `http://127.0.0.1:${bootPort}`;
-  const response = await fetch(`${base}/dsh-worldline/api/${method}`, {
+  const response = await fetch(`${base}/dsh-ngplus/api/${method}`, {
     method: "POST",
     headers: authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(payload),
@@ -433,9 +433,9 @@ async function main() {
   if (pnpm.status !== 0) return skip("PATH 里找不到 pnpm（pnpm pack 需要）");
   console.log(`[e2e-turn] pnpm=${(pnpm.stdout || "").trim()}`);
 
-  home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-worldline-turn-home-"));
-  packDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-worldline-turn-pack-"));
-  workspace = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-worldline-turn-ws-"));
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-home-"));
+  packDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-pack-"));
+  workspace = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-ws-"));
   console.log(`[e2e-turn] 隔离 DSH_HOME=${home}`);
   console.log(`[e2e-turn] 隔离工作区=${workspace}`);
 
@@ -488,7 +488,7 @@ async function main() {
 
   // 轮 1：模型请求到达后（baseline 已落盘）改工作区，制造「轮内改动」——
   // 这样 turn-1 检查点与 baseline 的内容不同，A3/A4 才能区分。
-  const baselinePath = path.join(home, "storages", "dsh-worldline", sessionId, "baseline.json");
+  const baselinePath = path.join(home, "storages", "dsh-ngplus", sessionId, "baseline.json");
   fakeModel.onFirstRequest = async () => {
     await waitFor(() => fs.existsSync(baselinePath), { timeoutMs: 30_000, label: "baseline.json" });
     await waitFor(() => JSON.parse(readIfExists(baselinePath) ?? "{}").files !== undefined, { timeoutMs: 10_000, label: "baseline.json 内容完整" });
@@ -526,7 +526,7 @@ async function main() {
   fs.writeFileSync(path.join(workspace, "C.txt"), "c-created-after-turn2\n");
 
   // ---------- A1：磁盘上的检查点与 blob ----------
-  const storeDir = path.join(home, "storages", "dsh-worldline", sessionId);
+  const storeDir = path.join(home, "storages", "dsh-ngplus", sessionId);
   const blobsDir = path.join(storeDir, "blobs");
   const blobNames = fs.existsSync(blobsDir) ? fs.readdirSync(blobsDir) : [];
   check(
@@ -643,9 +643,9 @@ async function main() {
 
   const bootLog = fs.readFileSync(bootLogPath, "utf8");
   const crashLines = bootLog.split("\n").filter((line) => /slot entry crashed|failed to compose|plugin .*failed to load|uncaught|unhandled/i.test(line));
-  const pluginErrorLines = bootLog.split("\n").filter((line) => line.includes("dsh-worldline") && /\berror\b|failed|crash|exception|throw/i.test(line));
+  const pluginErrorLines = bootLog.split("\n").filter((line) => line.includes("dsh-ngplus") && /\berror\b|failed|crash|exception|throw/i.test(line));
   check("A5 启动日志无 slot crash / 组合失败", crashLines.length === 0, crashLines.slice(0, 5).join("\n"));
-  check("A5 启动日志无 dsh-worldline 报错行", pluginErrorLines.length === 0, pluginErrorLines.slice(0, 5).join("\n"));
+  check("A5 启动日志无 dsh-ngplus 报错行", pluginErrorLines.length === 0, pluginErrorLines.slice(0, 5).join("\n"));
   check("A5 假模型端点确实被真实宿主调用（≥2 次 /v1/messages）", fakeModel.hits.length >= 2, `hits=${fakeModel.hits.length}`);
   check("A5 dsh web 进程仍存活（全程未退出）", bootProc !== null && bootProc.exitCode === null);
 

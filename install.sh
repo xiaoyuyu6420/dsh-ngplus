@@ -1,11 +1,11 @@
 #!/bin/sh
-# dsh-worldline installer — installs the plugin the normal way (npm / GitHub /
+# dsh-ngplus installer — installs the plugin the normal way (npm / GitHub /
 # local tarball) or links this folder for development.
 #
 # Usage:
 #   ./install.sh                 install from the GitHub repo (tracks main; npm is not published yet)
 #   ./install.sh --github        same as above
-#   ./install.sh --npm           install from npm (once @xiaoyuyu6420/dsh-worldline is published)
+#   ./install.sh --npm           install from npm (once @xiaoyuyu6420/dsh-ngplus is published)
 #   ./install.sh --link          dev: link this working copy (edits apply on restart)
 #   ./install.sh --tarball FILE  install from a local .tgz
 #   ./install.sh --uninstall     remove the plugin from the profile
@@ -18,8 +18,8 @@
 # holds the profile lock while it runs.
 set -eu
 
-PKG='@xiaoyuyu6420/dsh-worldline'
-REPO='github:xiaoyuyu6420/dsh-worldline'
+PKG='@xiaoyuyu6420/dsh-ngplus'
+REPO='github:xiaoyuyu6420/dsh-ngplus'
 profile=${PROFILE:-desktop}
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -34,7 +34,7 @@ if [ -z "$dsh_cli" ]; then
 fi
 if [ -z "$dsh_cli" ] && command -v dsh >/dev/null 2>&1; then dsh_cli=$(command -v dsh); fi
 if [ -z "$dsh_cli" ]; then
-  echo "dsh-worldline: cannot find the dsh CLI." >&2
+  echo "dsh-ngplus: cannot find the dsh CLI." >&2
   echo "Set DSH_CLI=/path/to/dsh or install the CLI, then retry." >&2
   exit 1
 fi
@@ -49,39 +49,39 @@ case "$arg" in
   --tarball|tarball)
     mode=tarball
     target=${2:-}
-    if [ -z "$target" ]; then echo "dsh-worldline: --tarball needs a file path" >&2; exit 1; fi
+    if [ -z "$target" ]; then echo "dsh-ngplus: --tarball needs a file path" >&2; exit 1; fi
     ;;
   --help|-h)
     sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   '') mode=github ;;
-  *) echo "dsh-worldline: unknown option $arg (try --help)" >&2; exit 1 ;;
+  *) echo "dsh-ngplus: unknown option $arg (try --help)" >&2; exit 1 ;;
 esac
 
-echo "dsh-worldline: CLI     $dsh_cli"
-echo "dsh-worldline: profile $profile"
+echo "dsh-ngplus: CLI     $dsh_cli"
+echo "dsh-ngplus: profile $profile"
 
 case "$mode" in
   uninstall)
     "$dsh_cli" plugin --profile "$profile" remove "$PKG"
-    echo "dsh-worldline: removed from the $profile profile. Restart DeepSeek Harness to apply."
+    echo "dsh-ngplus: removed from the $profile profile. Restart DeepSeek Harness to apply."
     ;;
   npm)
     "$dsh_cli" plugin --profile "$profile" add "$PKG"
-    echo "dsh-worldline: installed from npm. Restart DeepSeek Harness, then reload the page."
+    echo "dsh-ngplus: installed from npm. Restart DeepSeek Harness, then reload the page."
     ;;
   github)
     "$dsh_cli" plugin --profile "$profile" add "$REPO"
-    echo "dsh-worldline: installed from GitHub (main). Restart DeepSeek Harness to apply."
+    echo "dsh-ngplus: installed from GitHub (main). Restart DeepSeek Harness to apply."
     ;;
   tarball)
     "$dsh_cli" plugin --profile "$profile" add "$target"
-    echo "dsh-worldline: installed from $target. Restart DeepSeek Harness to apply."
+    echo "dsh-ngplus: installed from $target. Restart DeepSeek Harness to apply."
     ;;
   link)
     "$dsh_cli" plugin --profile "$profile" add "link:$repo_dir"
-    echo "dsh-worldline: installed (linked dev copy). Restart DeepSeek Harness to apply."
-    echo "dsh-worldline: this folder is now the live source for the plugin."
+    echo "dsh-ngplus: installed (linked dev copy). Restart DeepSeek Harness to apply."
+    echo "dsh-ngplus: this folder is now the live source for the plugin."
     ;;
 esac

@@ -1,4 +1,4 @@
-# 安装与配置指南(dsh-worldline)
+# 安装与配置指南(dsh-ngplus)
 
 > 适用:DSH Web(`dsh web`)与 DSH Desktop。macOS / Linux / Windows 10+。
 > 一句话:装上插件 → 刷新/重启 → 每轮回答下方的操作区出现操作行,点「↶ 回退到此」即可。
@@ -9,9 +9,9 @@
 
 DSH Desktop:**设置 → 插件 → 添加插件**,输入以下任一种:
 
-- GitHub 地址:`https://github.com/xiaoyuyu6420/dsh-worldline`
-- 本地 tarball 绝对路径:从 [Releases](https://github.com/xiaoyuyu6420/dsh-worldline/releases) 下载 `dsh-worldline-0.1.0.tgz` 后填其绝对路径
-- npm 包名:`@xiaoyuyu6420/dsh-worldline`(**npm 尚未发布**,见 [RELEASE.md](RELEASE.md);发布后才可用)
+- GitHub 地址:`https://github.com/xiaoyuyu6420/dsh-ngplus`
+- 本地 tarball 绝对路径:从 [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) 下载 `dsh-ngplus-0.1.0.tgz` 后填其绝对路径
+- npm 包名:`@xiaoyuyu6420/dsh-ngplus`(**npm 尚未发布**,见 [RELEASE.md](RELEASE.md);发布后才可用)
 
 > 桌面端的 profile 归**应用的插件管理器**所有;应用运行期间不要用命令行改它
 > (宿主持锁,命令会报 `timed out waiting for the writer lock`)。
@@ -20,13 +20,13 @@ DSH Desktop:**设置 → 插件 → 添加插件**,输入以下任一种:
 
 ```sh
 # 从 GitHub(跟随 main)
-dsh plugin --profile web add github:xiaoyuyu6420/dsh-worldline
+dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或从 GitHub Release 的预构建 tarball(固定版本,不跟随 main)
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-worldline/releases/download/v0.1.0/dsh-worldline-0.1.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.1.0/dsh-ngplus-0.1.0.tgz
 
 # npm 发布后:
-# dsh plugin --profile web add @xiaoyuyu6420/dsh-worldline
+# dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus
 ```
 
 本仓库自带的 `install.sh` 把上面几种方式包一层,并自动定位 Desktop 内置 CLI:
@@ -46,12 +46,12 @@ DSH_CLI=/path/to/dsh ./install.sh
 ### 方式 C:离线 / 单文件(换机、内网)
 
 ```sh
-# 直接下载 GitHub Release 的资产:dsh-worldline-0.1.0.tgz
-dsh plugin --profile web add /path/to/dsh-worldline-0.1.0.tgz
+# 直接下载 GitHub Release 的资产:dsh-ngplus-0.1.0.tgz
+dsh plugin --profile web add /path/to/dsh-ngplus-0.1.0.tgz
 
-# 或者自己从源码打包(npm pack 生成 xiaoyuyu6420-dsh-worldline-0.1.0.tgz)
+# 或者自己从源码打包(npm pack 生成 xiaoyuyu6420-dsh-ngplus-0.1.0.tgz)
 npm pack
-dsh plugin --profile web add /path/to/xiaoyuyu6420-dsh-worldline-0.1.0.tgz
+dsh plugin --profile web add /path/to/xiaoyuyu6420-dsh-ngplus-0.1.0.tgz
 ```
 
 tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`icon.svg`、`docs/INSTALL.md`、`README*.md`、`LICENSE`,
@@ -68,13 +68,13 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 3. 输入框左侧出现:**📝 常用提示词 / ▶ 继续 / 🕘 输入历史 / ★ 收藏 / 心情表情**。
 4. 在**一次性测试目录**里新建会话,让 agent 改一个文件,然后点「↶ 回退到此」并勾选
    「同时还原工作区文件」→ 应看到:新会话被打开、旧会话进归档、提示「已回退:还原 N 个文件,删除 M 个」。
-5. 打开浏览器控制台(桌面端按 F12)确认没有 `slot entry crashed` / `[dsh-worldline]` 报错。
+5. 打开浏览器控制台(桌面端按 F12)确认没有 `slot entry crashed` / `[dsh-ngplus]` 报错。
 
 ## 3. 配置
 
 ### 开关(host 半区)
 
-配置文件:`~/.dsh/storages/dsh-worldline/config.json`
+配置文件:`~/.dsh/storages/dsh-ngplus/config.json`
 
 ```json
 {
@@ -98,10 +98,10 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 
 | 键 | 说明 |
 |---|---|
-| `dsh-worldline.phrases` | 常用提示词短语 |
-| `dsh-worldline.restIntervalMs` | 休息提醒间隔(默认 45 分钟) |
-| `dsh-worldline.history.<sessionId>` | 输入历史(↑↓) |
-| `dsh-worldline.stars.<sessionId>` | 收藏 |
+| `dsh-ngplus.phrases` | 常用提示词短语 |
+| `dsh-ngplus.restIntervalMs` | 休息提醒间隔(默认 45 分钟) |
+| `dsh-ngplus.history.<sessionId>` | 输入历史(↑↓) |
+| `dsh-ngplus.stars.<sessionId>` | 收藏 |
 
 ### 回退语义(重要)
 
@@ -113,28 +113,28 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 ## 4. 升级与卸载
 
 ```sh
-# 升级(GitHub 渠道;npm 发布后把 github:... 换成 @xiaoyuyu6420/dsh-worldline)
-dsh plugin --profile web add github:xiaoyuyu6420/dsh-worldline
+# 升级(GitHub 渠道;npm 发布后把 github:... 换成 @xiaoyuyu6420/dsh-ngplus)
+dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 # 或指定版本的 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-worldline/releases/download/v0.1.0/dsh-worldline-0.1.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.1.0/dsh-ngplus-0.1.0.tgz
 
 # 卸载
-dsh plugin --profile web remove @xiaoyuyu6420/dsh-worldline
+dsh plugin --profile web remove @xiaoyuyu6420/dsh-ngplus
 ./install.sh --uninstall          # desktop profile
 ```
 
-升级/卸载后重启 DSH。历史检查点保留在 `~/.dsh/storages/dsh-worldline/`,可直接删除该目录清空。
+升级/卸载后重启 DSH。历史检查点保留在 `~/.dsh/storages/dsh-ngplus/`,可直接删除该目录清空。
 
 ## 5. 排错
 
 | 症状 | 可能原因 | 处置 |
 |---|---|---|
-| 操作行完全不出现 | 插件没装进当前 profile;或页面没刷新;或 client bundle 加载失败 | 确认 `dsh plugin --profile <名> list` 里有它 → 重启 DSH → 刷新页面;控制台搜 `dsh-worldline` |
+| 操作行完全不出现 | 插件没装进当前 profile;或页面没刷新;或 client bundle 加载失败 | 确认 `dsh plugin --profile <名> list` 里有它 → 重启 DSH → 刷新页面;控制台搜 `dsh-ngplus` |
 | 每条提问下只有原版 UI,输入框左侧也没有按钮 | client 半区 id 与包名不一致(手工改包名时易犯) | 检查 `client.js` 顶部 `id:` 与 `package.json` 的 `name` 相同 |
-| 提示「对话已回退,但工作区文件还原失败」 | 客户端拿不到 `/dsh-worldline/api/*`(网络/桥接/鉴权) | 看控制台网络面板;临时改用 web profile 验证;把报错贴到 issue |
+| 提示「对话已回退,但工作区文件还原失败」 | 客户端拿不到 `/dsh-ngplus/api/*`(网络/桥接/鉴权) | 看控制台网络面板;临时改用 web profile 验证;把报错贴到 issue |
 | 提示「本会话没有可还原的文件记录」 | 会话在插件安装前就已存在;工作区被排除(DSH home 祖先/忽略规则);`enabled:false` | 开新会话试;检查配置与工作区位置 |
 | 安装报 `timed out waiting for the writer lock` / `EPERM` | 桌面端正在运行,profile 被持有 | 完全退出 DeepSeek Harness 后再安装 |
-| 某个槽位静默消失 | 渲染崩了(已被 error boundary 拦住) | 控制台找 `[dsh-worldline] slot entry crashed`;请连带该行一起报 issue(宿主不会白屏) |
+| 某个槽位静默消失 | 渲染崩了(已被 error boundary 拦住) | 控制台找 `[dsh-ngplus] slot entry crashed`;请连带该行一起报 issue(宿主不会白屏) |
 | 后悔还原了 | 无内置撤销 | 用 git 自动提交记录回滚(`git log` 找 `dsh: checkpoint before turn`),或从备份恢复工作区 |
 
 ## 6. 验证(想自己跑门禁)

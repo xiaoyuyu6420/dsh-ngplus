@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dsh-worldline 客户端半区静态回归守护（零依赖，只读 client.js，不改源码）。
+ * dsh-ngplus 客户端半区静态回归守护（零依赖，只读 client.js，不改源码）。
  *
  * 覆盖两类 P0 级回归：
  *   1) 「用了没 inject」：扫描 client.js 里所有 `ctx.<service>` 访问（含 alias、

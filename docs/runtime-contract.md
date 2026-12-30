@@ -5,7 +5,7 @@
 
 ## 1. 为什么需要
 
-dsh-worldline 的宿主半区与客户端半区都依赖 DSH **未公开的内部契约**：
+dsh-ngplus 的宿主半区与客户端半区都依赖 DSH **未公开的内部契约**：
 
 - 宿主：`Session.snapshotEvents()`（同步读事件）、`sessionPersistence.open/stat`、`webServer` 的 prefix 路由、`connection.requestRejection`、Fork/Create RPC 的字段。
 - 客户端：`conversation.chat.node` slot 的 props 形状、Event Definition 的 `kind/seq` 约定、`uiConversation` / `uiWorkspace` 服务名与方法签名、`dsh.client` 声明解析、主题 CSS 变量。
@@ -78,7 +78,7 @@ Electron asar 头布局（rc.5 实测数值）：
 | **H1** | `Session.snapshotEvents(fromSeq,toSeqExclusive)`、`ownEvents()`、`eventAt(seq)` | live 会话的事件读取：生成 checkpoint、`restore(atSeq)` 取到轮次边界 | restore 退化为 baseline（P0 级回归；rc.2 的 bug 就是这条） | `dsh-session/lib/index.js:1452` / `:1465` / `:1439` |
 | **H2** | `async open(id, access, options)`、`async stat(id, options)`、`async read(offset,length)` 返回 `{eventState, events}`、服务名 `sessionPersistence` | 冷会话（未 attach）的 tracking 与还原：`stat()` 取 cwd、`open(id,"read")→read()` 取事件 | 冷会话不可跟踪/不可还原（静默跳过） | `dsh-session-persistence-jsonl/lib/index.js:2488` / `:2570` / `:63` / `:99` / `:80`；`dsh-session-persistence/lib/index.js:265` |
 | **H3** | `requestRejection(request)` | API 路由对每个请求判 401/403（fail-closed） | 插件路由丢失宿主鉴权语义（要么全拒要么裸奔） | `dsh-client-connection/lib/index.js:737` |
-| **H4** | `register(route)` 支持 `kind:"prefix"`：`route.kind === "exact" ? this.exact : this.prefixes`，前缀按 `prefix/` 边界匹配 | 以 prefix 挂 `/dsh-worldline/api/*` | 只有 exact 路由 → 插件的 API 全部 404 | `dsh-host-webserver/lib/index.js:327` / `:326` / `:500` |
+| **H4** | `register(route)` 支持 `kind:"prefix"`：`route.kind === "exact" ? this.exact : this.prefixes`，前缀按 `prefix/` 边界匹配 | 以 prefix 挂 `/dsh-ngplus/api/*` | 只有 exact 路由 → 插件的 API 全部 404 | `dsh-host-webserver/lib/index.js:327` / `:326` / `:500` |
 | **H5** | Fork RPC 的 `atSeq`：zod 字段、`jsonSchema` 属性、`SessionForkRequest.atSeq`、语义描述「inclusive source event seq」 | 「回退到此」用 `fork(atSeq)` 精确切到某轮边界 | 只能 fork 到最新 → 回退到“当前”，功能失效 | `dsh-api-session-controller/lib/typert.host.js:509` / `:1601` / `:2823` |
 | **H6** | Create RPC 同时接受 `workspaceId` 与 `cwd`（`SessionCreateRequest` 两个字段都在） | 建/复用会话时二选一定位工作目录 | 某一模式无法建会话 | `dsh-api-session-controller/lib/typert.host.js:229` / `:230` / `:2791` |
 | **H7** | `async archiveSession(sessionId, options = {})` 转发 `workspaces.archiveSession(sessionId, options)`；`openSession(target)` | 回退后归档旧会话、打开新会话 | 归档错对象 / 抛错（P0-3 家族） | `dsh-client-ui-workspace/lib/client.js:1542` / `:1543` / `:1471` |

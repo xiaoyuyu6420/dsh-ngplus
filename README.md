@@ -1,6 +1,6 @@
-# 世界线 Worldline
+# 二周目 NG+
 
-DSH（DeepSeek Harness）的时光机插件。名字来自命运石之门：回退不是改写历史，而是跳到另一条世界线——原来的会话完整保留在归档里，随时可以跳回去。
+DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
 当前版本 0.1.0 收进了第一个模块：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9，已在 DSH 0.3.0-rc.5 和 0.4.0-rc.2 上完整验证）。备份/换机模块在路线图上，见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
@@ -24,7 +24,7 @@ DSH（DeepSeek Harness）的时光机插件。名字来自命运石之门：回�
 | 回退后：新会话接上历史，原问题回到输入框 | 输入框旁的「快捷 ▾」菜单 |
 | ![](assets/screenshots/after-rollback.png) | ![](assets/screenshots/quick-menu.png) |
 
-可选的 git 自动提交：每轮开始前 commit 一次，只在会话工作区就是仓库根目录、且不在 merge/rebase 中时执行。默认开，配置在 `~/.dsh/storages/dsh-worldline/config.json`。
+可选的 git 自动提交：每轮开始前 commit 一次，只在会话工作区就是仓库根目录、且不在 merge/rebase 中时执行。默认开，配置在 `~/.dsh/storages/dsh-ngplus/config.json`。
 
 ## 安装
 
@@ -32,25 +32,25 @@ DSH（DeepSeek Harness）的时光机插件。名字来自命运石之门：回�
 
 ```sh
 # GitHub 直装
-dsh plugin --profile web add github:xiaoyuyu6420/dsh-worldline
+dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-worldline/releases/download/v0.1.0/dsh-worldline-0.1.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.1.0/dsh-ngplus-0.1.0.tgz
 ```
 
 桌面端：设置 → 插件 → 添加插件，填仓库地址或 tarball 本地路径，装完完全退出再打开。
 
-**不要和 dsh-rewind 同时装**：两者的回退按钮和快捷菜单会重复出现。二选一；世界线是它的超集方向，数据目录各自独立（`~/.dsh/storages/dsh-worldline/`），卸载互不影响。
+**不要和 dsh-rewind 同时装**：两者的回退按钮和快捷菜单会重复出现。二选一；二周目是它的超集方向，数据目录各自独立（`~/.dsh/storages/dsh-ngplus/`），卸载互不影响。
 
 ## 和旧插件的关系
 
 - [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind)：继续独立维护，只要回退功能的话用它就够了。
 - [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup)：继续独立维护，备份/演练/换机迁移目前是它最全。
-- 世界线：把两者收进一个插件的合集方向，旧插件不动、不覆盖。备份模块收进来之前，备份请继续用 dsh-backup。
+- 二周目：把两者收进一个插件的合集方向，旧插件不动、不覆盖。备份模块收进来之前，备份请继续用 dsh-backup。
 
 ## 和其它回退插件的区别
 
-分叉加文件还原的组合不是世界线独有：`PerryLink/dsh-checkpoint-rewind` 和 `Anionex/dsh-turn-rewind` 也分叉会话并还原文件，而且功能更多（设置页、逐文件勾选、diff、每次工具调用前快照）。世界线的回退模块和它们相比：检查点按轮存而不是按工具调用存；没有设置页，就一个确认条；零依赖；多一个可选的每轮前 git 自动提交；附带快捷菜单。如果你需要逐文件挑选恢复或看 diff，选那两个更合适。世界线的差异在合集方向：回退 + 备份 + 换机在一个插件里，这条路上目前还没有人。
+分叉加文件还原的组合不是二周目独有：`PerryLink/dsh-checkpoint-rewind` 和 `Anionex/dsh-turn-rewind` 也分叉会话并还原文件，而且功能更多（设置页、逐文件勾选、diff、每次工具调用前快照）。二周目的回退模块和它们相比：检查点按轮存而不是按工具调用存；没有设置页，就一个确认条；零依赖；多一个可选的每轮前 git 自动提交；附带快捷菜单。如果你需要逐文件挑选恢复或看 diff，选那两个更合适。二周目的差异在合集方向：回退 + 备份 + 换机在一个插件里，这条路上目前还没有人。
 
 ## 已知限制
 

@@ -104,9 +104,9 @@ POST /api/<endpoint>          # 信封见 dsh-client-connection RPC schema
 
 | 断言 | 内容 | 实测 |
 |---|---|---|
-| **A1** | 隔离 home 内 `storages/dsh-worldline/<会话>/` 出现 `baseline.json`、`turn-1.json`、`turn-2.json` | ✅ |
+| **A1** | 隔离 home 内 `storages/dsh-ngplus/<会话>/` 出现 `baseline.json`、`turn-1.json`、`turn-2.json` | ✅ |
 | **A1** | `blobs/` 为 sha256 内容寻址，且含 baseline 时 `A.txt` 的内容 blob | ✅ 5 个 blob，全部 64 位 hex，含 `bff4f353…`（=`v0-initial` 的 sha256） |
-| **A2** | 同一 home 的 `POST /dsh-worldline/api/checkpoints` → `tracking:true`，列出 2 个检查点（turn 1/2，endSeq 递增） | ✅ `turn:1,endSeq:18` / `turn:2,endSeq:29` |
+| **A2** | 同一 home 的 `POST /dsh-ngplus/api/checkpoints` → `tracking:true`，列出 2 个检查点（turn 1/2，endSeq 递增） | ✅ `turn:1,endSeq:18` / `turn:2,endSeq:29` |
 | **A2** | turn-1 检查点带 `endSeq`（restore 的 atSeq 来源） | ✅ 18 |
 | **A3** | `restore(atSeq=18, dryRun:true)` → `mode:"turn"`、`boundary.turn=1`、**工作区未变**（A 仍 dirty、B 仍存在） | ✅ |
 | **A3** | `restore(atSeq=18)` → `A.txt` 回到 `v1-during-turn1` | ✅ `restored:["A.txt"]` |
@@ -115,7 +115,7 @@ POST /api/<endpoint>          # 信封见 dsh-client-connection RPC schema
 | **A4** | `restore(baseline:true)` → `mode:"baseline"`，`A.txt` 回到 `v0-initial`（与 turn-1 的内容不同，证明来自 baseline 而非 turn-1） | ✅ |
 | **A4** | baseline 还原后 B/C 仍然不存在 | ✅ |
 | **A5** | 宿主会话日志里的 `turn/end` seq 与检查点 `endSeq` **完全一致**（`session/list` 取 `projections.asOfSeq` 游标 → `session/page` 读日志） | ✅ 日志 `[18, 29]` = 检查点 `[18, 29]` |
-| **A5** | 启动日志无 slot crash / 组合失败；无 `dsh-worldline` 报错行 | ✅（boot.log 仅 1 行 token 提示） |
+| **A5** | 启动日志无 slot crash / 组合失败；无 `dsh-ngplus` 报错行 | ✅（boot.log 仅 1 行 token 提示） |
 | **A5** | 假端点确实被真实宿主调用（≥2 次 `/v1/messages`） | ✅ 3 次（2 轮 + 1 次标题） |
 | **A5** | `dsh web` 进程全程存活 | ✅ |
 
@@ -126,7 +126,7 @@ POST /api/<endpoint>          # 信封见 dsh-client-connection RPC schema
 ## 4. 证据样本（来自 `--keep` 保留的隔离 home）
 
 ```jsonc
-// storages/dsh-worldline/<sessionId>/baseline.json
+// storages/dsh-ngplus/<sessionId>/baseline.json
 {"kind":"baseline","turn":0,"endSeq":-1,"at":1793329078678,
  "files":{"A.txt":{"sha":"bff4f353…","size":11,…},"keep.txt":{"sha":"60d8b5ad…","size":8,…}}}
 
@@ -159,7 +159,7 @@ restore 响应（真实 HTTP 200）：
 |---|---|
 | `liveEventsOf()` 走 `snapshotEvents()`（P0-1） | `restore(atSeq=18)` 在**真实 live Session** 上命中 turn-1 边界而不是退化 baseline；若 `snapshotEvents` 拿不到事件，整条 A3 会退化成 `mode:"baseline"` 并且 B/C 的删除集合会不同 |
 | 检查点在真实 `turn/end` 落盘 | 日志 `turn/end` seq 18/29 与 `turn-1.json`/`turn-2.json` 的 `endSeq` 一一相等 |
-| `webServer.register({kind:"prefix"})` 路由（H4） | 插件 API 真实响应 200（`/dsh-worldline/api/checkpoints|restore`） |
+| `webServer.register({kind:"prefix"})` 路由（H4） | 插件 API 真实响应 200（`/dsh-ngplus/api/checkpoints|restore`） |
 | `connection.requestRejection` fail-closed（H3） | 带 cookie 通过；无 cookie 401 已由 `e2e-host.mjs` 覆盖 |
 | `resolveTarget()` 边界语义 | `atSeq = turn-1 的 turn/end.seq` → 命中 turn 1；`baseline:true` → 回到会话首见状态 |
 | 真实工作区 walk + blob CAS | 5 个 blob 内容寻址、内容与历史状态逐字节一致；`keep.txt` 未被误改 |

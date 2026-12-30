@@ -1,7 +1,7 @@
 # 新宿主版本适配:DSH 0.2.2-rc.5 → 0.3.0-rc.2
 
 日期:2026-12-20。桌面向上升级到了 **0.3.0-rc.2**(minor 列车跳变),升级后
-`@xiaoyuyu6420/dsh-worldline` 0.2.2 从 `dsh.profile.bundles` 里**消失**了(用户看不到插件)。
+`@xiaoyuyu6420/dsh-ngplus` 0.2.2 从 `dsh.profile.bundles` 里**消失**了(用户看不到插件)。
 本轮共修三处,发布 **0.3.0**。
 
 ## 1. 为什么被移除:`engines.dsh` 的预发布语义
@@ -95,7 +95,7 @@ hoc 层 `[data-slot-children]` 出口等)不触及本插件:
 改动:
 
 - 注销 `conversation.chat.turnTail` 条目,改注册 `conversation.chat.assistant-actions`
-  (id `dsh-worldline-actions`,order 100,locale NS);
+  (id `dsh-ngplus-actions`,order 100,locale NS);
 - owner props 只有 `messageId`:新增 `analyzeMessage(chatSnap, messageId)` —— 在 chat 快照里找
   `data.messageId === messageId` 的节点,取其 `location.turn.turn`,再复用 `analyzeTurn(turn, …)`
   得到提问节点与切点边界;
@@ -115,10 +115,10 @@ hoc 层 `[data-slot-children]` 出口等)不触及本插件:
 
 改动:
 
-- 删除 5 个 `conversation.input.left` 条目(id: dsh-worldline-phrases / -continue / -history / -stars / -companion),
-  改为**一个** `dsh-worldline-quick` 条目:带文字的「快捷 ▾」按钮 + 菜单;
+- 删除 5 个 `conversation.input.left` 条目(id: dsh-ngplus-phrases / -continue / -history / -stars / -companion),
+  改为**一个** `dsh-ngplus-quick` 条目:带文字的「快捷 ▾」按钮 + 菜单;
 - 菜单每项都有中文标签:常用提示词(子菜单:短语列表/编辑)、继续、输入历史(子菜单)、
-  收藏的轮次(子菜单)、休息提醒(开/关,持久化 `dsh-worldline.restEnabled`);
+  收藏的轮次(子菜单)、休息提醒(开/关,持久化 `dsh-ngplus.restEnabled`);
 - 心情表情不再常驻输入栏;休息提醒的 toast 与原有 45 分钟计时保留(可在菜单里关);
 - 旧的 4 个图标组件与 `Companion` 合并为 `QuickMenu`(内含 `useCompanion` hook)。
 

@@ -2,7 +2,7 @@
 /**
  * check-runtime-contract.mjs — DSH 宿主/客户端「契约守卫」只读检查。
  *
- * dsh-worldline 依赖一批 DSH 内部契约（Session 同步读取、sessionPersistence 句柄、
+ * dsh-ngplus 依赖一批 DSH 内部契约（Session 同步读取、sessionPersistence 句柄、
  * webServer 前缀路由、Fork/Create RPC 字段、客户端 slot / Definition / 服务名、
  * 主题 CSS 变量、client bundle 声明解析）。DSH 每次升级都可能悄悄改动其中之一，
  * 而我们的 mock 单测跑在假 ctx 上，抓不到“宿主本身变了”。本脚本直接对当前安装的
@@ -76,7 +76,7 @@ const CONTRACTS = [
   {
     id: "H3",
     title: "dsh-host-webserver + dsh-client-connection: 路由默认 auth:\"required\"，经 webserver/authorize waterfall 准入，handler 收到 (req, res, peer)",
-    why: "插件的 /dsh-worldline/api 路由依赖宿主默认鉴权（未认证在 handler 之前被 401/403 拦下），并从第三个参数拿到准入 Peer 判空；0.2.x 的 connection.requestRejection 在 0.3.0 已移除。",
+    why: "插件的 /dsh-ngplus/api 路由依赖宿主默认鉴权（未认证在 handler 之前被 401/403 拦下），并从第三个参数拿到准入 Peer 判空；0.2.x 的 connection.requestRejection 在 0.3.0 已移除。",
     files: ["dsh-host-webserver/lib/index.js", "dsh-client-connection/lib/index.js"],
     needs: [
       { label: "authPolicy(): 默认 auth ?? \"required\"", re: /auth\s*\?\?\s*[`"']required[`"']/ },
@@ -89,7 +89,7 @@ const CONTRACTS = [
   {
     id: "H4",
     title: 'dsh-host-webserver: register({kind}) 支持 prefix 路由（最长前缀优先）',
-    why: "插件以 prefix 挂 /dsh-worldline/api；只支持 exact 的话路由不会命中。",
+    why: "插件以 prefix 挂 /dsh-ngplus/api；只支持 exact 的话路由不会命中。",
     files: ["dsh-host-webserver/lib/index.js"],
     needs: [
       { label: 'route.kind === "exact" ? exact : prefixes', re: /route\.kind\s*===\s*[`"']exact[`"']\s*\?\s*this\.exact\s*:\s*this\.prefixes/ },

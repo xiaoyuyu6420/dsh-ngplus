@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dsh-worldline Host 半区单测：用最小假 cordis ctx 直接驱动 index.js 的 apply()。
+ * dsh-ngplus Host 半区单测：用最小假 cordis ctx 直接驱动 index.js 的 apply()。
  *
  * 零依赖（只用 Node 内置模块）。每个用例在 mkdtemp 隔离的 DSH_HOME 与工作区里跑，
  * 不触碰真实 ~/.dsh、不联网、不改源码。
@@ -131,7 +131,7 @@ function firstLine(text) {
 // case environment: isolated DSH_HOME + scratch dirs
 // ---------------------------------------------------------------------------
 async function makeEnv() {
-  const root = await mkdtemp(join(tmpdir(), "dsh-worldline-unit-"));
+  const root = await mkdtemp(join(tmpdir(), "dsh-ngplus-unit-"));
   const home = join(root, "dsh-home");
   await mkdir(home, { recursive: true });
   const previousHome = process.env.DSH_HOME;
@@ -148,9 +148,9 @@ async function makeEnv() {
       await mkdir(dir, { recursive: true });
       return dir;
     },
-    /** Write <DSH_HOME>/storages/dsh-worldline/config.json before apply(). */
+    /** Write <DSH_HOME>/storages/dsh-ngplus/config.json before apply(). */
     async writeConfig(config) {
-      const dir = join(home, "storages", "dsh-worldline");
+      const dir = join(home, "storages", "dsh-ngplus");
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, "config.json"), JSON.stringify(config));
     },
@@ -246,8 +246,8 @@ function createMockContext({ sessionPersistence } = {}) {
       disposers.length = 0;
     },
     apiRoute() {
-      const route = routes.find((r) => r.kind === "prefix" && r.path === "/dsh-worldline/api");
-      assert.ok(route, `未注册 prefix 路由 /dsh-worldline/api；已注册路由=${JSON.stringify(routes.map((r) => ({ kind: r.kind, path: r.path })))}`);
+      const route = routes.find((r) => r.kind === "prefix" && r.path === "/dsh-ngplus/api");
+      assert.ok(route, `未注册 prefix 路由 /dsh-ngplus/api；已注册路由=${JSON.stringify(routes.map((r) => ({ kind: r.kind, path: r.path })))}`);
       return route;
     },
     /** Drive the registered HTTP handler with a fake req/res. */
@@ -256,7 +256,7 @@ function createMockContext({ sessionPersistence } = {}) {
       const body = typeof payload === "string" ? payload : JSON.stringify(payload);
       const req = makeReq({
         method: opts.method ?? "POST",
-        url: opts.url ?? `/dsh-worldline/api/${method}`,
+        url: opts.url ?? `/dsh-ngplus/api/${method}`,
         body,
         headers: opts.headers,
       });
@@ -376,7 +376,7 @@ function turnEnd(seq, turn) { return ev("turn/end", seq, { turn, reason: { kind:
 // filesystem helpers (with diagnostics)
 // ---------------------------------------------------------------------------
 function storeDir(env, sessionId) {
-  return join(env.home, "storages", "dsh-worldline", sessionId);
+  return join(env.home, "storages", "dsh-ngplus", sessionId);
 }
 function baselinePath(env, sessionId) { return join(storeDir(env, sessionId), "baseline.json"); }
 function turnPath(env, sessionId, turn) { return join(storeDir(env, sessionId), `turn-${turn}.json`); }
@@ -448,7 +448,7 @@ async function initGitRepo(cwd) {
 
 defineCase("exports: name / inject / apply", async (env) => {
   const { module } = await env.start();
-  assert.equal(module.name, "dsh-worldline");
+  assert.equal(module.name, "dsh-ngplus");
   assert.deepEqual(module.inject, ["webServer", "sessions"]);
   assert.equal(typeof module.apply, "function");
 });
@@ -694,13 +694,13 @@ defineCase("store 边界: DSH_HOME 内工作区 / enabled:false / subagent 会�
   const ws = await env.ws("ws-enabled");
   await writeFile(join(ws, "a.txt"), "A1");
   process.env.DSH_HOME = join(env.root, "home-enabled");
-  await mkdir(join(process.env.DSH_HOME, "storages", "dsh-worldline"), { recursive: true });
-  await writeFile(join(process.env.DSH_HOME, "storages", "dsh-worldline", "config.json"), JSON.stringify({ enabled: false }));
+  await mkdir(join(process.env.DSH_HOME, "storages", "dsh-ngplus"), { recursive: true });
+  await writeFile(join(process.env.DSH_HOME, "storages", "dsh-ngplus", "config.json"), JSON.stringify({ enabled: false }));
   const session = mkSession({ id: "s-disabled", cwd: ws });
   const { mock: mock2 } = await env.start({ sessions: [session] });
   mock2.emit(session, turnStart(0, 1));
   await sleep(80);
-  assert.equal(existsSync(join(process.env.DSH_HOME, "storages", "dsh-worldline", "s-disabled")), false, "enabled:false 不应建立 store");
+  assert.equal(existsSync(join(process.env.DSH_HOME, "storages", "dsh-ngplus", "s-disabled")), false, "enabled:false 不应建立 store");
   const disabledApi = await mock2.api("checkpoints", { sessionId: "s-disabled" });
   assert.equal(disabledApi.json.value.tracking, false);
   mock2.disposeAll();
@@ -750,7 +750,7 @@ defineCase("api 校验: 405 / 404 / 400（坏 JSON、缺字段、错类型、超
   assert.equal(unknown.status, 404, await dumpApi("unknown method", unknown));
   assert.equal(unknown.json?.error?.code, "not-found");
 
-  const nested = await mock.api("checkpoints", {}, { url: "/dsh-worldline/api/checkpoints/extra" });
+  const nested = await mock.api("checkpoints", {}, { url: "/dsh-ngplus/api/checkpoints/extra" });
   assert.equal(nested.status, 404, await dumpApi("nested path", nested));
 
   const badJson = await mock.api("checkpoints", "{not json");
@@ -809,13 +809,13 @@ defineCase("gitAutoCommit: 非 git 目录静默跳过；gitAutoCommit:false 不�
   const ws = await env.ws("ws-git-off");
   await initGitRepo(ws);
   process.env.DSH_HOME = join(env.root, "home-git-off");
-  await mkdir(join(process.env.DSH_HOME, "storages", "dsh-worldline"), { recursive: true });
-  await writeFile(join(process.env.DSH_HOME, "storages", "dsh-worldline", "config.json"), JSON.stringify({ gitAutoCommit: false }));
+  await mkdir(join(process.env.DSH_HOME, "storages", "dsh-ngplus"), { recursive: true });
+  await writeFile(join(process.env.DSH_HOME, "storages", "dsh-ngplus", "config.json"), JSON.stringify({ gitAutoCommit: false }));
   const offSession = mkSession({ id: "s-git-off", cwd: ws });
   const { mock: offMock } = await env.start({ sessions: [offSession] });
   await writeFile(join(ws, "a.txt"), "A1");
   offMock.emit(offSession, turnStart(0, 1));
-  await waitForFile(join(process.env.DSH_HOME, "storages", "dsh-worldline", "s-git-off", "baseline.json"), "baseline");
+  await waitForFile(join(process.env.DSH_HOME, "storages", "dsh-ngplus", "s-git-off", "baseline.json"), "baseline");
   await sleep(250);
   const log = await git(ws, ["log", "--format=%s"]);
   assert.equal(log.stdout.trim().split("\n").length, 1, `gitAutoCommit:false 时不应新增提交：${JSON.stringify(log.stdout)}`);

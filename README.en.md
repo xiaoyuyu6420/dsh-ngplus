@@ -1,8 +1,8 @@
-# Worldline (世界线)
+# NG+ (二周目)
 
 English | [中文](README.md)
 
-A time-machine plugin for DeepSeek Harness (DSH). The name is from Steins;Gate: rewinding does not rewrite history, it jumps to another world line — the original session stays intact in the archive and you can jump back any time.
+A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
 0.1.0 ships the first module: **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9, fully verified on DSH 0.3.0-rc.5 and 0.4.0-rc.2). A backup / machine-migration module is on the roadmap, see [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -10,11 +10,11 @@ Every assistant answer gets a "Roll back here" action in its official action row
 
 ![Rollback confirmation](assets/screenshots/rollback-confirm.png)
 
-**Do not install alongside dsh-rewind**: the buttons and Quick menu would appear twice. Pick one; Worldline is its superset direction. Storage is separate (`~/.dsh/storages/dsh-worldline/`), so uninstalling either leaves the other alone.
+**Do not install alongside dsh-rewind**: the buttons and Quick menu would appear twice. Pick one; NG+ is its superset direction. Storage is separate (`~/.dsh/storages/dsh-ngplus/`), so uninstalling either leaves the other alone.
 
 Relationship to the older plugins: [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) and [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) stay independent and are not replaced or overwritten. Until the backup module lands here, keep using dsh-backup for backups.
 
-Targets DSH 0.3.x and 0.4.0-rc.x. After the rename to Worldline, all gates were re-run on both hosts: contract 18/18, host e2e 14/14, real-turn e2e 22/22 (0.3.0-rc.5 and 0.4.0-rc.2). Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md).
+Targets DSH 0.3.x and 0.4.0-rc.x. After the rename to NG+, all gates were re-run on both hosts: contract 18/18, host e2e 14/14, real-turn e2e 22/22 (0.3.0-rc.5 and 0.4.0-rc.2). Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md).
 
 ## Screenshots
 
@@ -56,18 +56,18 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-worldline/releases) page (`dsh-worldline-0.1.0.tgz` from v0.1.0 on).
+The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.1.0.tgz` from v0.1.0 on).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-worldline`, or the local path of the downloaded `dsh-worldline-0.1.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.1.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
-dsh plugin --profile web add github:xiaoyuyu6420/dsh-worldline                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-worldline-0.1.0.tgz                   # pinned version
-# once it is on npm: dsh plugin --profile web add @xiaoyuyu6420/dsh-worldline
+dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.1.0.tgz                   # pinned version
+# once it is on npm: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus
 ```
 
 `install.sh` in this repository wraps those channels and finds the CLI bundled with the Desktop app on its own (override with `DSH_CLI=/path/to/dsh`):
@@ -85,7 +85,7 @@ For development use `--link` (a `link:` dependency). A pnpm `file:` dependency i
 
 More on installing, configuring and troubleshooting in [docs/INSTALL.md](docs/INSTALL.md).
 
-This project is the scoped `@xiaoyuyu6420/dsh-worldline`, repository [xiaoyuyu6420/dsh-worldline](https://github.com/xiaoyuyu6420/dsh-worldline). The unscoped `dsh-rewind` on npm is a different project by l-dot and is unrelated to this one or to the dsh-rewind engine this plugin started from.
+This project is the scoped `@xiaoyuyu6420/dsh-ngplus`, repository [xiaoyuyu6420/dsh-ngplus](https://github.com/xiaoyuyu6420/dsh-ngplus). The unscoped `dsh-rewind` on npm is a different project by l-dot and is unrelated to this one or to the dsh-rewind engine this plugin started from.
 
 Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
@@ -106,7 +106,7 @@ All tests use a temporary `DSH_HOME` and never touch your real `~/.dsh`. The e2e
 
 ## Configuration
 
-Host configuration lives in `~/.dsh/storages/dsh-worldline/config.json`:
+Host configuration lives in `~/.dsh/storages/dsh-ngplus/config.json`:
 
 ```json
 {
@@ -122,9 +122,9 @@ Host configuration lives in `~/.dsh/storages/dsh-worldline/config.json`:
 
 The client side is stored in the browser's localStorage:
 
-- `dsh-worldline.phrases`: saved prompts
-- `dsh-worldline.restIntervalMs`: rest reminder interval, 45 minutes by default
-- `dsh-worldline.history.<sessionId>` and `dsh-worldline.stars.<sessionId>`: input history and stars
+- `dsh-ngplus.phrases`: saved prompts
+- `dsh-ngplus.restIntervalMs`: rest reminder interval, 45 minutes by default
+- `dsh-ngplus.history.<sessionId>` and `dsh-ngplus.stars.<sessionId>`: input history and stars
 
 ## How it differs from other rewind plugins
 
@@ -148,7 +148,7 @@ Forking plus file restore is not unique to this plugin. `PerryLink/dsh-checkpoin
 - The button row is mounted into the official assistant action row (`conversation.chat.assistant-actions`, `order:999`, placed last), so it appears once the turn finishes. A running turn has none.
 - Input history and stars live in the browser, per session. After a rewind or fork the turn numbers shift, so an old star may point at a different turn.
 - For a cold session after a host restart, restore relies on the session persistence log, so the plugin must have created a checkpoint while the session was live.
-- Checkpoints live in `~/.dsh/storages/dsh-worldline/` and are evicted by `maxTotalBlobBytes`. If the session workspace contains credential directories (for example the default workspace is inside your home directory), those files go into snapshots too. Exclude them with `ignoreNames` or `ignorePatterns`, or do not use a sensitive directory as a session workspace.
+- Checkpoints live in `~/.dsh/storages/dsh-ngplus/` and are evicted by `maxTotalBlobBytes`. If the session workspace contains credential directories (for example the default workspace is inside your home directory), those files go into snapshots too. Exclude them with `ignoreNames` or `ignorePatterns`, or do not use a sensitive directory as a session workspace.
 - The button row and confirm bar are `position: fixed` layers anchored to the row. A transform or filter on an ancestor element could offset them; this has not happened on current hosts.
 - Web and desktop profiles only. The plugin injects `webServer` and `connection` (restore goes over HTTP); the `headless` profile has neither, so the plugin never applies there. No checkpoints under `dsh --profile headless` is expected.
 
@@ -162,12 +162,12 @@ DSH clears an entire slot when a renderer throws: it logs `slot entry crashed in
 - DOM access goes through `safeDom`
 - When admission is unavailable the handler fails closed and returns 503
 
-Worst case: one slot silently disappears and the console gets one `[dsh-worldline] slot entry crashed` line. No blank page, no effect on other plugins.
+Worst case: one slot silently disappears and the console gets one `[dsh-ngplus] slot entry crashed` line. No blank page, no effect on other plugins.
 
 ## Layout
 
 ```
-dsh-worldline/
+dsh-ngplus/
   index.js            Host half: file checkpoints, git auto-commit, restore API
   client.js           Client half: slot UI, buttons, Quick menu
   cordis.patch.yml    Loader plugin row

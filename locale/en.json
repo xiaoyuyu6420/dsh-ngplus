@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Worldline: conversation rewind and quick tools",
+    "title": "NG+: conversation rewind and quick tools",
     "description": "Rewind to before any question by forking a new session and archiving the original; optionally restore workspace files from per-turn checkpoints (honours .gitignore, no git needed). Adds a Quick menu next to the composer: saved prompts, input history, continue, stars, copy turn, rest reminder."
   },
   "rollback": "Roll back here",

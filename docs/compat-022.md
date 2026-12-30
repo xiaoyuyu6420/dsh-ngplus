@@ -93,15 +93,15 @@ H 组(host)7 条全 PASS:`webServer.register({kind:"prefix"})`、`connection.req
 桌面端重启后已是 **0.2.2-rc.5**。把插件装进**正在运行**的实例:
 
 ```bash
-dsh plugin --profile desktop add github:xiaoyuyu6420/dsh-worldline
-dsh plugin --profile desktop list   # @xiaoyuyu6420/dsh-worldline 0.2.1
+dsh plugin --profile desktop add github:xiaoyuyu6420/dsh-ngplus
+dsh plugin --profile desktop list   # @xiaoyuyu6420/dsh-ngplus 0.2.1
 ```
 
 结果:
 
-- profile `dependencies` 与 `dsh.profile.bundles` 都登记成功(`@xiaoyuyu6420/dsh-worldline@0.2.1`);
+- profile `dependencies` 与 `dsh.profile.bundles` 都登记成功(`@xiaoyuyu6420/dsh-ngplus@0.2.1`);
 - 应用侧**不需要重启**:宿主半区被插件管理器**热挂载**——安装后约 1 分钟,
-  `~/.dsh/storages/dsh-worldline/session-<当前会话>/baseline.json` + 31 个 blob 自动出现,
+  `~/.dsh/storages/dsh-ngplus/session-<当前会话>/baseline.json` + 31 个 blob 自动出现,
   记录了工作区每个文件的 sha/大小(mtime 03:26,安装于 03:25);
 - 客户端半区随页面刷新加载(宿主按 profile 的 `dsh.client` 声明重新生成 boot 清单)。
 
@@ -116,10 +116,10 @@ bundle 组合与解析、真实轮次与还原,但不点击真实 UI)。建议�
 
 排查:
 
-1. 宿主侧一切正常:会话照常建检查点(`~/.dsh/storages/dsh-worldline/session-*/baseline.json`)
+1. 宿主侧一切正常:会话照常建检查点(`~/.dsh/storages/dsh-ngplus/session-*/baseline.json`)
    ——说明 host 半区已热挂载;
 2. 客户端半区的 5 个 `conversation.input.left` 条目能渲染,说明 `apply()` 跑完了;
-3. 旧实现的做法是**注册一个自定义 chat node**(`kind: "dsh-worldline-actions"`,
+3. 旧实现的做法是**注册一个自定义 chat node**(`kind: "dsh-ngplus-actions"`,
    由 `uiConversation.events.register` 定义 + `conversation.chat.node` keyed 槽渲染)。
    在 0.2.2 上该定义没有产出可渲染节点(宿主未报错,静默无行)。
 4. 0.2.2 提供官方扩展点:
@@ -132,7 +132,7 @@ bundle 组合与解析、真实轮次与还原,但不点击真实 UI)。建议�
 修复(插件 0.2.2):
 
 - 移除自定义 chat node 定义与 `conversation.chat.node` 槽注册;
-- 改为注册 `conversation.chat.turnTail` 条目(id `dsh-worldline-actions`,order 100),
+- 改为注册 `conversation.chat.turnTail` 条目(id `dsh-ngplus-actions`,order 100),
   组件从 owner props 的 `turn`/`seq` 反查该轮提问节点,再走原有的回退/重发/复制/收藏逻辑;
 - `inject` 去掉已不再使用的 `uiConversation`;
 - `engines.dsh` 收紧为 `>=0.2.2-rc.1 <0.3.0`(依赖 0.2.2 的 turnTail 槽);

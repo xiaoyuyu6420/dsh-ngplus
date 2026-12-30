@@ -1,14 +1,14 @@
-# 发版渠道与当前状态（dsh-worldline）
+# 发版渠道与当前状态（dsh-ngplus）
 
-世界线是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
+二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
 ## 1. 渠道一览（0.1.0）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
-| **GitHub 仓库** | 🚧 建仓中 | `https://github.com/xiaoyuyu6420/dsh-worldline` |
-| **GitHub 安装** | 待建仓后实测 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-worldline` |
+| **GitHub 仓库** | 🚧 建仓中 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
+| **GitHub 安装** | 待建仓后实测 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
 | **GitHub Release tarball** | 推 `v*` tag 自动产出 | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | ⛔ 未发布，等命名/方向最终确认 | 需要本仓库 `NPM_TOKEN` secret；有效 token 在用户手里（dsh-backup 仓库那份 12-07 更新过、12-29 验证有效） |
 | **插件市场** | 未投稿 | 等备份模块收进、名字确认后投 awesome-dsh-plugin / DSH Get，避免以"半个合集"占坑 |
@@ -40,7 +40,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-turn.mjs
 
 ## 3. npm 发布前置
 
-1. 名字最终确认（当前工作名「世界线」dsh-worldline；npm 包名一发基本定死）。
-2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-worldline`。
+1. 名字已定：「二周目 NG+」(`dsh-ngplus`)。npm 包名一发基本定死。
+2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-ngplus`。
 3. `gh workflow run publish.yml --ref v0.1.0`（或重推 tag）。
    publish.yml 对 E404/E403/EOTP 只发 warning 放行，其它错误照常失败。
