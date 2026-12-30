@@ -682,6 +682,31 @@ async function main() {
     check("E8 反向成环被 400 拒绝", cycleStatus === 400, `HTTP ${cycleStatus}`);
   }
 
+  // ---------- F：0.3.0 M8 回退前文件 diff 预览（真机 preview API，只读） ----------
+  const fPreview = await pluginApi("preview", { sessionId, atSeq: atSeqTurn1 });
+  const fFiles = Array.isArray(fPreview.files) ? fPreview.files : [];
+  const fFile = fFiles.find((f) => f.path === "A.txt");
+  check(
+    "F1 preview(atSeq=turn-1) 返回 mode:turn、restored=1/deleted=0，只读不改工作区",
+    fPreview.mode === "turn" && fPreview.boundary?.turn === 1 && fPreview.restored === 1 && fPreview.deleted === 0
+      && readIfExists(path.join(workspace, "A.txt")) === CONTENT.initial,
+    JSON.stringify({ mode: fPreview.mode, restored: fPreview.restored, deleted: fPreview.deleted, files: fFiles.map((f) => f.path) }).slice(0, 300),
+  );
+  check(
+    "F2 preview 给 A.txt 附行级 diff（modify；-v0-initial / +v1-during-turn1）",
+    fFile?.action === "modify" && fFile?.diff?.kind === "text"
+      && fFile.diff.removed === 1 && fFile.diff.added === 1
+      && (fFile.diff.hunks ?? []).some((h) => h.lines.some((l) => l.t === "-" && l.s === "v0-initial"))
+      && (fFile.diff.hunks ?? []).some((h) => h.lines.some((l) => l.t === "+" && l.s === "v1-during-turn1")),
+    JSON.stringify(fFile).slice(0, 400),
+  );
+  const fBaseline = await pluginApi("preview", { sessionId, baseline: true });
+  check(
+    "F3 preview(baseline:true) 与当前工作区一致 → restored=0、files 为空",
+    fBaseline.mode === "baseline" && fBaseline.restored === 0 && fBaseline.deleted === 0 && (fBaseline.files ?? []).length === 0,
+    JSON.stringify({ mode: fBaseline.mode, restored: fBaseline.restored, deleted: fBaseline.deleted, files: fBaseline.files }).slice(0, 300),
+  );
+
   // ---------- A5：全程无 crash / 无插件报错 ----------
   // 交叉校验：宿主自己的会话日志里也必须有 turn/end，且 seq 与插件检查点的 endSeq 一一对应。
   let logTurnEnds = [];

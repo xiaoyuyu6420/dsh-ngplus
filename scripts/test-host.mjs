@@ -1700,5 +1700,162 @@ defineCase("分叉映射: 坏/缺失 lineage.json 容错；导出导入对已有
   await rm(freshRoot, { recursive: true, force: true });
 });
 
+defineCase("回退预览 preview: 文件清单与行级 diff 对齐 restore 语义，且只读不落盘", async (env) => {
+  const ws = await env.ws();
+  await writeFile(join(ws, "a.txt"), "one\ntwo\nthree\n");
+  await writeFile(join(ws, "old.txt"), "gone soon\n");
+  const session = mkSession({ id: "s-prev", cwd: ws, events: [], legacyEvents: true });
+  const { mock } = await env.start({ sessions: [session] });
+  mock.emit(session, turnStart(0, 1));
+  await waitForFile(baselinePath(env, "s-prev"), "baseline");
+
+  await writeFile(join(ws, "a.txt"), "one\nTWO\nthree\nfour\n");
+  await writeFile(join(ws, "new.txt"), "hello\n");
+  await writeFile(join(ws, "old.txt"), "still here\n");
+  mock.emit(session, turnEnd(1, 1));
+  await waitForFile(turnPath(env, "s-prev", 1), "turn-1");
+
+  // turn1 之后：a 再改、new 追加、old 删除、extra 新增
+  await writeFile(join(ws, "a.txt"), "one\nTWO\nthree\nFOUR\n");
+  await writeFile(join(ws, "new.txt"), "hello\nworld\n");
+  await rm(join(ws, "old.txt"));
+  await writeFile(join(ws, "extra.txt"), "extra\n");
+
+  const res = await mock.api("preview", { sessionId: "s-prev", atSeq: 1 });
+  assert.equal(res.status, 200, await dumpApi("preview", res));
+  const v = res.json.value;
+  assert.equal(v.mode, "turn");
+  assert.deepEqual(v.boundary, { turn: 1, endSeq: 1 });
+  assert.equal(v.restored, 3, `restored 应为 3（a/new/old）：${JSON.stringify(v.files)}`);
+  assert.equal(v.deleted, 1);
+  assert.equal(v.skipped, 0);
+  assert.equal(v.totalFiles, 4);
+  const byPath = new Map(v.files.map((f) => [f.path, f]));
+  assert.equal(byPath.get("a.txt").action, "modify");
+  assert.equal(byPath.get("new.txt").action, "modify");
+  assert.equal(byPath.get("old.txt").action, "add");
+  assert.equal(byPath.get("extra.txt").action, "delete");
+
+  const da = byPath.get("a.txt").diff;
+  assert.equal(da.kind, "text");
+  assert.equal(da.added, 1, JSON.stringify(da));
+  assert.equal(da.removed, 1);
+  assert.equal(da.hunks.length, 1);
+  assert.ok(da.hunks[0].lines.some((l) => l.t === "-" && l.s === "FOUR"), `a.txt diff 应含 -FOUR：${JSON.stringify(da)}`);
+  assert.ok(da.hunks[0].lines.some((l) => l.t === "+" && l.s === "four"), `a.txt diff 应含 +four：${JSON.stringify(da)}`);
+  const dn = byPath.get("new.txt").diff;
+  assert.equal(dn.kind, "text");
+  assert.equal(dn.removed, 1);
+  assert.equal(dn.added, 0);
+  assert.ok(dn.hunks[0].lines.some((l) => l.t === "-" && l.s === "world"), `new.txt diff 应含 -world：${JSON.stringify(dn)}`);
+  const de = byPath.get("extra.txt").diff;
+  assert.equal(de.kind, "text");
+  assert.equal(de.removed, 1);
+  const dob = byPath.get("old.txt").diff;
+  assert.equal(dob.kind, "text");
+  assert.equal(dob.added, 1);
+
+  // preview 只读：当前文件状态没变
+  await assertFileEquals(join(ws, "a.txt"), "one\nTWO\nthree\nFOUR\n", "preview 不得改 a.txt");
+  assert.equal(existsSync(join(ws, "extra.txt")), true, "preview 不得删 extra.txt");
+  assert.equal(existsSync(join(ws, "old.txt")), false, "preview 不得恢复 old.txt");
+
+  // 未知会话 → mode none，不报错
+  const none = await mock.api("preview", { sessionId: "no-such-session", atSeq: 1 });
+  assert.equal(none.status, 200);
+  assert.equal(none.json.value.mode, "none");
+  assert.equal(none.json.value.restorable, false);
+  assert.deepEqual(none.json.value.files, []);
+});
+
+defineCase("回退预览 preview: 二进制 / 超大文件 / 缺 blob 的退化与计数，与 restore dryRun 对齐", async (env) => {
+  const ws = await env.ws();
+  await writeFile(join(ws, "bin.dat"), Buffer.from([0, 1, 2]));
+  await writeFile(join(ws, "big.txt"), `${"a".repeat(300 * 1024)}\n`);
+  await writeFile(join(ws, "lost.txt"), "unique-lost-payload-v1\n");
+  await writeFile(join(ws, "keep.txt"), "same\n");
+  const session = mkSession({ id: "s-prev2", cwd: ws, events: [], legacyEvents: true });
+  const { mock } = await env.start({ sessions: [session] });
+  mock.emit(session, turnStart(0, 1));
+  await waitForFile(baselinePath(env, "s-prev2"), "baseline");
+
+  await writeFile(join(ws, "bin.dat"), Buffer.from([0, 1, 2, 3]));
+  await writeFile(join(ws, "big.txt"), `${"a".repeat(300 * 1024)}b\n`);
+  await writeFile(join(ws, "lost.txt"), "unique-lost-payload-v2\n");
+  mock.emit(session, turnEnd(1, 1));
+  await waitForFile(turnPath(env, "s-prev2", 1), "turn-1");
+
+  // 当前：三份都再改，keep.txt 不动
+  await writeFile(join(ws, "bin.dat"), Buffer.from([0, 1, 2, 3, 4]));
+  await writeFile(join(ws, "big.txt"), `${"a".repeat(300 * 1024)}c\n`);
+  await writeFile(join(ws, "lost.txt"), "unique-lost-payload-v3\n");
+
+  // 删掉 lost.txt 在 turn-1 检查点里需要的那份 blob，模拟内容缺失
+  const cp = await readJsonFile(turnPath(env, "s-prev2", 1));
+  const lostSha = cp.files["lost.txt"].sha;
+  assert.ok(typeof lostSha === "string" && lostSha.length > 0, "turn-1 应记录 lost.txt 的 sha");
+  await rm(join(blobsDir(env, "s-prev2"), lostSha));
+
+  const res = await mock.api("preview", { sessionId: "s-prev2", atSeq: 1 });
+  assert.equal(res.status, 200, await dumpApi("preview 2", res));
+  const v = res.json.value;
+  assert.equal(v.restored, 2, `restored 应为 2（bin/big）：${JSON.stringify(v.files)}`);
+  assert.equal(v.deleted, 0);
+  assert.equal(v.skipped, 1, `lost.txt 应跳过：${JSON.stringify(v.files)}`);
+  const byPath = new Map(v.files.map((f) => [f.path, f]));
+  assert.equal(byPath.get("bin.dat").diff.kind, "binary", JSON.stringify(byPath.get("bin.dat")));
+  assert.equal(byPath.get("big.txt").diff.kind, "too-large", JSON.stringify(byPath.get("big.txt")));
+  assert.equal(byPath.get("lost.txt").action, "skip");
+  assert.equal(byPath.get("lost.txt").reason, "no-content");
+  assert.equal(byPath.has("keep.txt"), false, "未改动的文件不列");
+
+  // 和 restore dryRun 的计数对齐
+  const dry = await mock.api("restore", { sessionId: "s-prev2", atSeq: 1, dryRun: true });
+  assert.equal(dry.status, 200, await dumpApi("dryRun", dry));
+  assert.equal(v.restored, dry.json.value.restored.length);
+  assert.equal(v.deleted, dry.json.value.deleted.length);
+  assert.equal(v.skipped, dry.json.value.skipped.length);
+});
+
+defineCase("diff 单元: 公共前后缀裁剪 / 上下文合并 / 截断 / 超多行放弃 / 换行归一 / 二进制判断", async () => {
+  const { diffLines, splitLines, isProbablyBinary } = await import(pathToFileURL(join(REPO, "lib", "diff.js")).href);
+  const same = diffLines("a\nb\nc\n", "a\nb\nc\n");
+  assert.equal(same.added, 0);
+  assert.equal(same.removed, 0);
+  assert.deepEqual(same.hunks, []);
+
+  const one = diffLines("1\n2\n3\n4\n5\n6\n7\n", "1\n2\n3\nFOUR\n5\n6\n7\n");
+  assert.equal(one.added, 1);
+  assert.equal(one.removed, 1);
+  assert.equal(one.hunks.length, 1);
+  assert.deepEqual(one.hunks[0].lines.map((l) => l.t + l.s), [" 1", " 2", " 3", "-4", "+FOUR", " 5", " 6", " 7"]);
+
+  const far = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\n";
+  const far2 = far.replace("b", "B").replace("n", "N");
+  const f = diffLines(far, far2, { context: 2 });
+  assert.equal(f.hunks.length, 2, JSON.stringify(f.hunks));
+  assert.equal(f.added, 2);
+  assert.equal(f.removed, 2);
+
+  const many = Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n");
+  const many2 = Array.from({ length: 100 }, (_, i) => `line ${i}${i % 2 === 0 ? "!" : ""}`).join("\n");
+  const t = diffLines(many, many2, { maxOutputLines: 10 });
+  assert.equal(t.truncated, true);
+  const emitted = t.hunks.reduce((n, hunk) => n + hunk.lines.length, 0);
+  assert.ok(emitted <= 10, `输出行数应 ≤10，实际=${emitted}`);
+  assert.equal(t.added, 50);
+  assert.equal(t.removed, 50);
+
+  const huge = Array.from({ length: 900 }, (_, i) => `x${i}`).join("\n");
+  const h = diffLines(huge, `${huge}\nz`);
+  assert.equal(h.tooManyLines, true);
+  assert.equal(h.added, null);
+  assert.equal(h.truncated, true);
+
+  assert.deepEqual(splitLines("a\r\nb\r\n"), ["a", "b"]);
+  assert.equal(isProbablyBinary(Buffer.from([1, 2, 3])), false);
+  assert.equal(isProbablyBinary(Buffer.from([1, 0, 3])), true);
+});
+
 // ---------------------------------------------------------------------------
 process.exitCode = await main();

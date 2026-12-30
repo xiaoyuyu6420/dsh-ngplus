@@ -12,6 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 import { buildZip, readZip, isSafeZipEntryName, ZipError } from "./lib/zip.js";
+import { isProbablyBinary, diffLines } from "./lib/diff.js";
 
 const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
@@ -25,6 +26,12 @@ const ARCHIVE_ID_RE = /^\d{8}-\d{6}-[a-z0-9]{4}$/;
 const DEFAULT_MAX_ARCHIVES = 20;
 const DEFAULT_MAX_CHECKPOINT_SESSIONS = 200;
 const DEFAULT_MAX_CHECKPOINT_BYTES = 512 * 1024 * 1024;
+// 0.3.0 M8：回退前文件 diff 预览的边界（只做预览，超限就退化/截断，不拖死请求）。
+const PREVIEW_MAX_FILES = 200;
+const PREVIEW_MAX_DIFF_ENTRIES = 20;
+const PREVIEW_MAX_DIFF_BYTES = 256 * 1024;
+const PREVIEW_MAX_DIFF_LINES = 800;
+const PREVIEW_MAX_OUTPUT_LINES = 160;
 
 const DEFAULT_IGNORE_NAMES = [
   ".git", ".dsh", "node_modules", ".pnpm-store", ".venv", "venv", "__pycache__",
@@ -368,6 +375,114 @@ class CheckpointStore {
       mode: checkpoint.kind,
       ...(target.boundary === undefined ? {} : { boundary: target.boundary }),
       restored, deleted, skipped, dryRun
+    };
+  }
+  /**
+   * 回退前预览（0.3.0 M8）：不写盘，返回将改动/删除/跳过的文件清单，并给前若干条文本文件附行级 diff。
+   * 语义与 restore(..., { dryRun: true }) 保持一致（同样的目标检查点、忽略规则、within 校验）。
+   */
+  async preview(events, options = {}) {
+    await this.loadBaseline();
+    await this.loadTurns();
+    const target = this.resolveTarget(events, options.atSeq, options.baseline === true);
+    const head = { dryRun: true, restorable: target.checkpoint !== undefined };
+    if (target.checkpoint === undefined) {
+      return { ...head, mode: "none", restored: 0, deleted: 0, skipped: 0, totalFiles: 0, truncated: false, files: [] };
+    }
+    const checkpoint = target.checkpoint;
+    const current = await walkWorkspace(this.root, this.options);
+    const within = (rel) => {
+      const abs = resolve(this.root, rel);
+      if (this.options.excludeRoots.some((excluded) => isSameOrInside(abs, excluded))) return false;
+      return isSameOrInside(abs, this.root);
+    };
+    const entries = [];
+    let restored = 0;
+    let deleted = 0;
+    let skipped = 0;
+    for (const rel of Object.keys(current)) {
+      if (checkpoint.files[rel] !== undefined) continue;
+      if (!within(rel)) continue;
+      deleted += 1;
+      entries.push({ path: rel, action: "delete", beforeBytes: current[rel]?.size ?? null, afterBytes: null });
+    }
+    for (const [rel, file] of Object.entries(checkpoint.files)) {
+      if (!within(rel)) continue;
+      const present = current[rel];
+      const same = present !== undefined && file.sha !== undefined && present.sha === file.sha;
+      if (same) continue;
+      if (file.sha === undefined) {
+        skipped += 1;
+        entries.push({ path: rel, action: "skip", reason: "too-large", beforeBytes: present?.size ?? null, afterBytes: file.size ?? null });
+        continue;
+      }
+      let blobExists = false;
+      try { blobExists = await this.hasBlob(file.sha); } catch {}
+      if (!blobExists) {
+        skipped += 1;
+        entries.push({ path: rel, action: "skip", reason: "no-content", beforeBytes: present?.size ?? null, afterBytes: null });
+        continue;
+      }
+      restored += 1;
+      entries.push({
+        path: rel,
+        action: present === undefined ? "add" : "modify",
+        beforeBytes: present?.size ?? null,
+        afterBytes: file.size ?? null,
+        blobSha: file.sha
+      });
+    }
+    const order = { modify: 0, add: 1, delete: 2, skip: 3 };
+    entries.sort((a, b) => (order[a.action] - order[b.action]) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const totalFiles = entries.length;
+    const listed = entries.slice(0, PREVIEW_MAX_FILES);
+    let diffBudget = PREVIEW_MAX_DIFF_ENTRIES;
+    for (const entry of listed) {
+      delete entry.blobSha;
+      if (entry.action === "skip") continue;
+      if (diffBudget <= 0) continue;
+      const beforeBytes = entry.beforeBytes;
+      const afterBytes = entry.afterBytes;
+      if ((beforeBytes !== null && beforeBytes > PREVIEW_MAX_DIFF_BYTES) || (afterBytes !== null && afterBytes > PREVIEW_MAX_DIFF_BYTES)) {
+        entry.diff = { kind: "too-large" };
+        continue;
+      }
+      diffBudget -= 1;
+      let before = Buffer.alloc(0);
+      let after = Buffer.alloc(0);
+      try {
+        if (entry.action !== "add") before = await readFile(resolve(this.root, entry.path));
+        if (entry.action !== "delete") {
+          const blob = await this.getBlob(checkpoint.files[entry.path].sha);
+          if (blob === null) { entry.diff = { kind: "unavailable" }; continue; }
+          after = blob;
+        }
+      } catch {
+        entry.diff = { kind: "unavailable" };
+        continue;
+      }
+      if (isProbablyBinary(before) || isProbablyBinary(after)) { entry.diff = { kind: "binary" }; continue; }
+      const d = diffLines(before.toString("utf8"), after.toString("utf8"), {
+        maxLines: PREVIEW_MAX_DIFF_LINES,
+        maxOutputLines: PREVIEW_MAX_OUTPUT_LINES
+      });
+      entry.diff = {
+        kind: "text",
+        added: d.added,
+        removed: d.removed,
+        truncated: d.truncated,
+        tooManyLines: d.tooManyLines,
+        hunks: d.hunks
+      };
+    }
+    return {
+      ...head,
+      mode: checkpoint.kind,
+      ...(target.boundary === undefined ? {} : { boundary: target.boundary }),
+      restored, deleted, skipped,
+      totalFiles,
+      truncated: totalFiles > listed.length,
+      files: listed
     };
   }
 }
@@ -1340,6 +1455,18 @@ function apply(ctx) {
       }
       const events = await eventsOf(sessionId);
       return enqueue(sessionId, async () => store.restore(events, { atSeq, baseline, dryRun }));
+    },
+    // 0.3.0 M8：回退前文件 diff 预览（不写盘；清单与行级 diff 都带上限，超限截断/退化）。
+    async preview(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      const atSeq = optionalNumber(payload, "atSeq");
+      const baseline = optionalBoolean(payload, "baseline") ?? false;
+      const store = await storeFor(sessionId);
+      if (store === undefined) {
+        return { mode: "none", restorable: false, dryRun: true, restored: 0, deleted: 0, skipped: 0, totalFiles: 0, truncated: false, files: [] };
+      }
+      const events = await eventsOf(sessionId);
+      return enqueue(sessionId, async () => store.preview(events, { atSeq, baseline }));
     },
     // ---- 0.2.0 存档 ----
     async status() {

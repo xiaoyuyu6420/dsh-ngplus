@@ -33,6 +33,20 @@ window.__ModuleLoader__.load({
       rollbackPreviewNone: "本会话没有可还原的文件记录",
       rollbackPreviewNothing: "工作区与检查点一致，无需还原",
       rollbackPreviewFailed: "无法预览文件改动：{message}",
+      diffToggle: "查看将改动的文件（{count}）",
+      diffHide: "收起改动",
+      diffMore: "还有 {count} 个文件没列出",
+      diffActionModify: "修改",
+      diffActionAdd: "新增",
+      diffActionDelete: "删除",
+      diffActionSkip: "跳过",
+      diffSkipTooLarge: "文件太大，没法自动还原",
+      diffSkipNoContent: "缺少当时的内容，回退时会跳过",
+      diffBinary: "二进制文件，不显示逐行差异",
+      diffTooLarge: "文件太大，不显示逐行差异",
+      diffUnavailable: "读不到内容，无法生成差异",
+      diffTruncated: "差异太长，已截断",
+      diffClickHint: "点开看逐行差异",
       rollbackDone: "已回退：还原 {restored} 个文件，删除 {deleted} 个",
       rollbackPartial: "已回退：还原 {restored} 个文件，删除 {deleted} 个（{skipped} 个跳过）",
       rollbackNone: "已回退（本会话没有可还原的文件记录）",
@@ -156,6 +170,20 @@ window.__ModuleLoader__.load({
       rollbackPreviewNone: "No restorable file records for this session",
       rollbackPreviewNothing: "Workspace matches the checkpoint — nothing to restore",
       rollbackPreviewFailed: "Could not preview file changes: {message}",
+      diffToggle: "Review changes ({count})",
+      diffHide: "Hide changes",
+      diffMore: "{count} more files not listed",
+      diffActionModify: "modify",
+      diffActionAdd: "add",
+      diffActionDelete: "delete",
+      diffActionSkip: "skip",
+      diffSkipTooLarge: "too large to be restored automatically",
+      diffSkipNoContent: "content was not saved; will be skipped",
+      diffBinary: "binary file — no line diff",
+      diffTooLarge: "file too large for a line diff",
+      diffUnavailable: "could not read content for a diff",
+      diffTruncated: "diff truncated",
+      diffClickHint: "Click to see the line diff",
       rollbackDone: "Rolled back: restored {restored} files, deleted {deleted}",
       rollbackPartial: "Rolled back: restored {restored}, deleted {deleted} ({skipped} skipped)",
       rollbackNone: "Rolled back (no restorable file records for this session)",
@@ -742,6 +770,8 @@ window.__ModuleLoader__.load({
       const [editText, setEditText] = useState("");
       const [editRollback, setEditRollback] = useState(true);
       const [restoreFiles, setRestoreFiles] = useState(true);
+      const [showDiff, setShowDiff] = useState(false);
+      const [openPath, setOpenPath] = useState(null);
       const [busy, setBusy] = useState(false);
       const [note, setNote] = useState(null);
       const [starred, setStarred] = useState(() => safeCompute(false, () => loadStars(sessionId).includes(info?.turn)));
@@ -829,15 +859,20 @@ window.__ModuleLoader__.load({
         const payload = info.boundarySeq === null
           ? { sessionId, baseline: true, dryRun: true }
           : { sessionId, atSeq: info.boundarySeq, dryRun: true };
-        const result = await settle(callApi("restore", payload));
+        setShowDiff(false);
+        setOpenPath(null);
+        const result = await settle(callApi("preview", payload));
         if (result.ok) {
           const r = result.value ?? {};
           setPreview({
             ok: true,
             mode: r.mode,
-            restored: Array.isArray(r.restored) ? r.restored.length : 0,
-            deleted: Array.isArray(r.deleted) ? r.deleted.length : 0,
-            skipped: Array.isArray(r.skipped) ? r.skipped.length : 0
+            restored: Number.isInteger(r.restored) ? r.restored : 0,
+            deleted: Number.isInteger(r.deleted) ? r.deleted : 0,
+            skipped: Number.isInteger(r.skipped) ? r.skipped : 0,
+            files: Array.isArray(r.files) ? r.files : [],
+            totalFiles: Number.isInteger(r.totalFiles) ? r.totalFiles : 0,
+            truncated: r.truncated === true
           });
         } else {
           setPreview({ ok: false, message: result.error instanceof Error ? result.error.message : String(result.error) });
@@ -907,6 +942,51 @@ window.__ModuleLoader__.load({
         });
       };
 
+      // M8：回退前文件 diff 清单的渲染（数据来自宿主 preview API，已带条数/行数上限）。
+      const diffNoteOf = (file) => {
+        if (file.action === "skip") return file.reason === "too-large" ? t("diffSkipTooLarge") : t("diffSkipNoContent");
+        const d = file.diff;
+        if (d === null || d === undefined) return "";
+        if (d.kind === "binary") return t("diffBinary");
+        if (d.kind === "too-large") return t("diffTooLarge");
+        if (d.kind === "unavailable") return t("diffUnavailable");
+        if (d.tooManyLines === true) return t("diffTooLarge");
+        return "";
+      };
+      const diffActionLabel = (action) =>
+        action === "modify" ? t("diffActionModify")
+          : action === "add" ? t("diffActionAdd")
+            : action === "delete" ? t("diffActionDelete")
+              : t("diffActionSkip");
+      const renderDiffRow = (file) => {
+        const d = file.diff;
+        const expandable = file.action !== "skip" && d?.kind === "text" && Array.isArray(d.hunks) && d.hunks.length > 0;
+        const isOpen = expandable && openPath === file.path;
+        const note = diffNoteOf(file);
+        const stats = d?.kind === "text" && Number.isInteger(d.added) && Number.isInteger(d.removed) ? `+${d.added} −${d.removed}` : "";
+        const cls = `ngp-diffrow ngp-diffrow--${file.action}${expandable ? " ngp-diffrow--clickable" : ""}`;
+        const cells = [
+          h("span", { key: "badge", className: `ngp-dbadge ngp-dbadge--${file.action}` }, diffActionLabel(file.action)),
+          h("span", { key: "path", className: "ngp-dpath", title: file.path }, file.path),
+          h("span", { key: "stat", className: "ngp-dstat" }, note !== "" ? note : stats)
+        ];
+        const row = expandable
+          ? h("button", { key: "row", type: "button", className: cls, title: t("diffClickHint"), "aria-expanded": isOpen ? "true" : "false", onClick: () => setOpenPath(isOpen ? null : file.path), "data-dsh-ngplus-diff-file": file.path }, cells)
+          : h("div", { key: "row", className: cls, "data-dsh-ngplus-diff-file": file.path }, cells);
+        if (!isOpen) return h(React.Fragment, { key: file.path }, row);
+        const lines = [];
+        for (const hunk of d.hunks) {
+          const hk = `${hunk.oldStart}:${hunk.newStart}`;
+          lines.push(h("div", { key: `${hk}:h`, className: "ngp-dhunk" }, `@@ -${hunk.oldStart} +${hunk.newStart} @@`));
+          hunk.lines.forEach((line, i) => {
+            const cls2 = line.t === "+" ? "ngp-dline ngp-dline--add" : line.t === "-" ? "ngp-dline ngp-dline--del" : "ngp-dline";
+            lines.push(h("div", { key: `${hk}:${i}`, className: cls2 }, `${line.t}${line.s}`));
+          });
+        }
+        if (d.truncated === true) lines.push(h("div", { key: "trunc", className: "ngp-dline ngp-dline--note" }, t("diffTruncated")));
+        return h(React.Fragment, { key: file.path }, row, h("div", { className: "ngp-diffpre", key: "pre" }, lines));
+      };
+
       // 悬浮面板容器 + 不透明底(盖在正文/输入框上方时不透字);data-action-ongoing 沿用宿主
       // 约定,让"悬停才显示"的操作行在面板打开期间保持可见。
       const floatStyle = { position: "fixed", zIndex: 1000, left: floatPos !== null ? floatPos.left : -9999, top: floatPos !== null ? floatPos.top : -9999 };
@@ -954,6 +1034,18 @@ window.__ModuleLoader__.load({
                         : preview.skipped > 0
                           ? t("rollbackPreviewPartial", { restored: preview.restored, deleted: preview.deleted, skipped: preview.skipped })
                           : t("rollbackPreview", { restored: preview.restored, deleted: preview.deleted }))
+            : null,
+          restoreFiles && preview !== null && preview.ok !== false && Array.isArray(preview.files) && preview.files.length > 0
+            ? h("div", { className: "ngp-diffwrap" },
+                h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline ngp-difftoggle", "data-dsh-ngplus-diff-toggle": "1", "aria-expanded": showDiff ? "true" : "false", onClick: () => { setShowDiff((v) => !v); setOpenPath(null); } },
+                  showDiff ? t("diffHide") : t("diffToggle", { count: preview.files.length })),
+                showDiff
+                  ? h("div", { className: "ngp-difflist", "data-dsh-ngplus-diff-list": "1" },
+                      preview.files.map((file) => renderDiffRow(file)),
+                      preview.truncated && preview.totalFiles > preview.files.length
+                        ? h("div", { className: "ngp-arc-muted" }, t("diffMore", { count: preview.totalFiles - preview.files.length }))
+                        : null)
+                  : null)
             : null,
           h("div", { className: "ngp-foot" },
             h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setConfirming(false); setPreview(null); } }, t("cancel")),
@@ -1690,6 +1782,25 @@ window.__ModuleLoader__.load({
             ".ngp-float{display:flex;flex-direction:column;align-items:flex-end;gap:var(--ngp-gap-2)}",
             ".ngp-pop{background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:var(--ngp-gap-3) var(--ngp-gap-4);display:flex;flex-direction:column;gap:var(--ngp-gap-2)}",
             ".ngp-preview{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}",
+            ".ngp-diffwrap{display:flex;flex-direction:column;gap:6px;min-width:0}",
+            ".ngp-difftoggle{align-self:flex-start}",
+            ".ngp-difflist{display:flex;flex-direction:column;gap:2px;max-height:36vh;overflow:auto;min-width:260px;max-width:60vw;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);padding:4px;background:var(--ngp-surface-1)}",
+            ".ngp-diffrow{flex:none;display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:var(--ngp-radius-sm);font-size:var(--ngp-fs-xs);line-height:1.5;color:var(--ngp-txt-1);background:transparent;border:1px solid transparent;text-align:left;width:100%;font-family:inherit}",
+            ".ngp-diffrow--clickable{cursor:pointer}",
+            ".ngp-diffrow--clickable:hover{background:var(--ngp-hover)}",
+            ".ngp-diffrow--clickable:focus-visible{outline:none;border-color:var(--ngp-accent)}",
+            ".ngp-dbadge{flex:none;font-size:11px;padding:0 6px;border-radius:999px;line-height:1.6}",
+            ".ngp-dbadge--modify{color:var(--ngp-accent);background:var(--ngp-accent-soft)}",
+            ".ngp-dbadge--add{color:var(--ngp-success);background:var(--ngp-success-soft)}",
+            ".ngp-dbadge--delete{color:var(--ngp-danger);background:var(--ngp-danger-soft)}",
+            ".ngp-dbadge--skip{color:var(--ngp-txt-3);background:var(--ngp-surface-2)}",
+            ".ngp-dpath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--ngp-fs-xs)}",
+            ".ngp-dstat{flex:none;color:var(--ngp-txt-3);font-size:11px}",
+            ".ngp-diffpre{flex:none;margin:2px 0 6px;padding:6px 8px;background:var(--ngp-surface-2);border-radius:var(--ngp-radius-sm);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;overflow:auto;max-height:24vh;white-space:pre;color:var(--ngp-txt-2)}",
+            ".ngp-dhunk{color:var(--ngp-txt-3)}",
+            ".ngp-dline--add{color:var(--ngp-success)}",
+            ".ngp-dline--del{color:var(--ngp-danger)}",
+            ".ngp-dline--note{color:var(--ngp-txt-3)}",
             ".ngp-note{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}",
             ".ngp-note--error{color:var(--ngp-danger)}",
             ".ngp-note--info{color:var(--ngp-txt-2)}",

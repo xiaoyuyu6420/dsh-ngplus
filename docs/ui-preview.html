@@ -181,6 +181,25 @@ html[data-theme="dark"] body{ background:#17191d; }
 .ngp-lin-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}
 .ngp-lin-foot{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}
 
+.ngp-diffwrap{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ngp-difftoggle{align-self:flex-start}
+.ngp-difflist{display:flex;flex-direction:column;gap:2px;max-height:36vh;overflow:auto;min-width:260px;max-width:60vw;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);padding:4px;background:var(--ngp-surface-1)}
+.ngp-diffrow{flex:none;display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:var(--ngp-radius-sm);font-size:var(--ngp-fs-xs);line-height:1.5;color:var(--ngp-txt-1);background:transparent;border:1px solid transparent;text-align:left;width:100%;font-family:inherit}
+.ngp-diffrow--clickable{cursor:pointer}
+.ngp-diffrow--clickable:hover{background:var(--ngp-hover)}
+.ngp-dbadge{flex:none;font-size:11px;padding:0 6px;border-radius:999px;line-height:1.6}
+.ngp-dbadge--modify{color:var(--ngp-accent);background:var(--ngp-accent-soft)}
+.ngp-dbadge--add{color:var(--ngp-success);background:var(--ngp-success-soft)}
+.ngp-dbadge--delete{color:var(--ngp-danger);background:var(--ngp-danger-soft)}
+.ngp-dbadge--skip{color:var(--ngp-txt-3);background:var(--ngp-surface-2)}
+.ngp-dpath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--ngp-fs-xs)}
+.ngp-dstat{flex:none;color:var(--ngp-txt-3);font-size:11px}
+.ngp-diffpre{flex:none;margin:2px 0 6px;padding:6px 8px;background:var(--ngp-surface-2);border-radius:var(--ngp-radius-sm);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;overflow:auto;max-height:24vh;white-space:pre;color:var(--ngp-txt-2)}
+.ngp-dhunk{color:var(--ngp-txt-3)}
+.ngp-dline--add{color:var(--ngp-success)}
+.ngp-dline--del{color:var(--ngp-danger)}
+.ngp-dline--note{color:var(--ngp-txt-3)}
+
 @media (prefers-reduced-motion: reduce){
   .ngp-btn,.ngp-tbtn,.ngp-row,.ngp-trigger,.ngp-input{transition:none}
 }
@@ -200,6 +219,8 @@ body.shot .toolbar, body.shot .caption{ display:none; }
   <button onclick="location.href='?view=archive&theme=light'">存档面板</button>
   <button onclick="location.href='?view=lineage&theme=light'">图谱(浅)</button>
   <button onclick="location.href='?view=lineage&theme=dark'">图谱(深)</button>
+  <button onclick="location.href='?view=diff&theme=light'">回退 diff(浅)</button>
+  <button onclick="location.href='?view=diff&theme=dark'">回退 diff(深)</button>
 </div>
 
 <!-- ============ 操作行:默认 / active / hover / focus / 禁用 ============ -->
@@ -495,6 +516,53 @@ body.shot .toolbar, body.shot .caption{ display:none; }
             </button>
           </div>
           <div class="ngp-lin-foot">点一个节点切过去；「切在第 N 条」是它从父会话分叉的事件位置。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="stage host" data-view="diff">
+  <p class="caption">回退确认条 · 0.3.0 M8 文件 diff 预览：改动/新增/删除/跳过徽标、行数统计、展开的逐行差异</p>
+  <div class="row">
+    <div class="card-host ngp-root" style="width:640px">
+      <div class="ngp-pop ngp-confirm" style="max-width:70vw">
+        <label class="ngp-check"><input type="checkbox" checked>同时还原工作区文件</label>
+        <span class="ngp-preview">将还原 2 个文件，删除 1 个</span>
+        <div class="ngp-diffwrap">
+          <button type="button" class="ngp-tbtn ngp-tbtn--outline ngp-difftoggle" aria-expanded="true">收起改动</button>
+          <div class="ngp-difflist">
+            <div class="ngp-diffrow ngp-diffrow--clickable">
+              <span class="ngp-dbadge ngp-dbadge--modify">修改</span>
+              <span class="ngp-dpath">src/export.js</span>
+              <span class="ngp-dstat">+2 −1</span>
+            </div>
+            <div class="ngp-diffpre"><div class="ngp-dhunk">@@ -11 +11 @@</div><div class="ngp-dline"> export function buildExportZip() {</div><div class="ngp-dline ngp-dline--del">-  return legacyPack(files)</div><div class="ngp-dline ngp-dline--add">+  const entries = sortByName(files)</div><div class="ngp-dline ngp-dline--add">+  return buildZip(entries)</div><div class="ngp-dline"> }</div></div>
+            <button type="button" class="ngp-diffrow ngp-diffrow--clickable">
+              <span class="ngp-dbadge ngp-dbadge--add">新增</span>
+              <span class="ngp-dpath">docs/m5-lineage-ui.md</span>
+              <span class="ngp-dstat">+48 −0</span>
+            </button>
+            <div class="ngp-diffrow">
+              <span class="ngp-dbadge ngp-dbadge--delete">删除</span>
+              <span class="ngp-dpath">notes/draft-2026-12.md</span>
+              <span class="ngp-dstat">+0 −6</span>
+            </div>
+            <div class="ngp-diffrow">
+              <span class="ngp-dbadge ngp-dbadge--skip">跳过</span>
+              <span class="ngp-dpath">assets/export-preview.png</span>
+              <span class="ngp-dstat">二进制文件，不显示逐行差异</span>
+            </div>
+            <div class="ngp-diffrow">
+              <span class="ngp-dbadge ngp-dbadge--skip">跳过</span>
+              <span class="ngp-dpath">logs/big-dump.txt</span>
+              <span class="ngp-dstat">文件太大，没法自动还原</span>
+            </div>
+          </div>
+        </div>
+        <div class="ngp-foot">
+          <button type="button" class="ngp-tbtn">取消</button>
+          <button type="button" class="ngp-tbtn ngp-tbtn--danger">确认</button>
         </div>
       </div>
     </div>

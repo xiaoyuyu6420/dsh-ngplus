@@ -123,5 +123,19 @@
   "lineageRunning": "running",
   "lineageOpenFailed": "Could not switch: {message}",
   "lineageHint": "Click a node to switch",
-  "lineageUntitled": "Untitled session"
+  "lineageUntitled": "Untitled session",
+  "diffToggle": "Review changes ({count})",
+  "diffHide": "Hide changes",
+  "diffMore": "{count} more files not listed",
+  "diffActionModify": "modify",
+  "diffActionAdd": "add",
+  "diffActionDelete": "delete",
+  "diffActionSkip": "skip",
+  "diffSkipTooLarge": "too large to be restored automatically",
+  "diffSkipNoContent": "content was not saved; will be skipped",
+  "diffBinary": "binary file — no line diff",
+  "diffTooLarge": "file too large for a line diff",
+  "diffUnavailable": "could not read content for a diff",
+  "diffTruncated": "diff truncated",
+  "diffClickHint": "Click to see the line diff"
 }

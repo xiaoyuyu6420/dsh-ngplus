@@ -123,5 +123,19 @@
   "lineageRunning": "运行中",
   "lineageOpenFailed": "切换失败：{message}",
   "lineageHint": "点节点切换会话",
-  "lineageUntitled": "未命名会话"
+  "lineageUntitled": "未命名会话",
+  "diffToggle": "查看将改动的文件（{count}）",
+  "diffHide": "收起改动",
+  "diffMore": "还有 {count} 个文件没列出",
+  "diffActionModify": "修改",
+  "diffActionAdd": "新增",
+  "diffActionDelete": "删除",
+  "diffActionSkip": "跳过",
+  "diffSkipTooLarge": "文件太大，没法自动还原",
+  "diffSkipNoContent": "缺少当时的内容，回退时会跳过",
+  "diffBinary": "二进制文件，不显示逐行差异",
+  "diffTooLarge": "文件太大，不显示逐行差异",
+  "diffUnavailable": "读不到内容，无法生成差异",
+  "diffTruncated": "差异太长，已截断",
+  "diffClickHint": "点开看逐行差异"
 }
