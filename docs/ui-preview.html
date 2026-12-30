@@ -164,6 +164,23 @@ html[data-theme="dark"] body{ background:#17191d; }
 .ngp-warn{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--ngp-warn-soft);background:var(--ngp-warn-soft);border-radius:var(--ngp-radius-md);padding:10px 12px;color:var(--ngp-txt-2);font-size:var(--ngp-fs-sm);line-height:1.6}
 .ngp-warn__icon{flex:none;width:16px;height:16px;color:var(--ngp-warn);margin-top:2px}
 
+.ngp-hbtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1px solid transparent;border-radius:var(--ngp-radius-sm);background:transparent;color:var(--ngp-txt-2);cursor:pointer;flex:none}
+.ngp-hbtn:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}
+.ngp-hbtn:focus-visible{outline:none;border-color:var(--ngp-accent);box-shadow:0 0 0 2px var(--ngp-accent-soft)}
+.ngp-hbtn--on{background:var(--ngp-accent-soft);color:var(--ngp-accent)}
+.ngp-lineage{width:340px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;align-items:stretch;gap:var(--ngp-gap-2)}
+.ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}
+.ngp-lin-list{display:flex;flex-direction:column;gap:2px}
+.ngp-lin-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;border-radius:var(--ngp-radius-sm);font:inherit}
+.ngp-lin-row:hover{background:var(--ngp-hover)}
+.ngp-lin-row--current{background:var(--ngp-accent-soft)}
+.ngp-lin-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.ngp-lin-label{font-size:var(--ngp-fs-sm);color:var(--ngp-txt-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ngp-lin-meta{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ngp-lin-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}
+.ngp-lin-foot{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}
+
 @media (prefers-reduced-motion: reduce){
   .ngp-btn,.ngp-tbtn,.ngp-row,.ngp-trigger,.ngp-input{transition:none}
 }
@@ -181,6 +198,8 @@ body.shot .toolbar, body.shot .caption{ display:none; }
   <button onclick="location.href='?view=menu&theme=light'">菜单(浅)</button>
   <button onclick="location.href='?view=menu&theme=dark'">菜单(深)</button>
   <button onclick="location.href='?view=archive&theme=light'">存档面板</button>
+  <button onclick="location.href='?view=lineage&theme=light'">图谱(浅)</button>
+  <button onclick="location.href='?view=lineage&theme=dark'">图谱(深)</button>
 </div>
 
 <!-- ============ 操作行:默认 / active / hover / focus / 禁用 ============ -->
@@ -438,6 +457,45 @@ body.shot .toolbar, body.shot .caption{ display:none; }
           </div>
         </div>
         <div class="ngp-menu-empty">还没有存档。点「立即备份」把会话、设置和技能存一份。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="stage host" data-view="lineage">
+  <p class="caption">会话头部 · 二周目图谱入口（28px 图标按钮）与分叉树面板：缩进层次、当前徽标、切点/运行中/已不在读数、底注</p>
+  <div class="row">
+    <div class="card-host ngp-root" style="width:720px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--ngp-border)">
+        <span style="font-weight:600;font-size:15px;color:var(--ngp-txt-1)">重构导出模块</span>
+        <button type="button" class="ngp-hbtn ngp-hbtn--on" title="二周目图谱" aria-label="二周目图谱" aria-expanded="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v4.5M8 7l-3.6 6M8 7l3.6 6"/><circle cx="8" cy="2.6" r="1.2"/><circle cx="4.2" cy="13.2" r="1.2"/><circle cx="11.8" cy="13.2" r="1.2"/></svg></button>
+      </div>
+      <div style="display:flex;justify-content:flex-end;padding:12px">
+        <div class="ngp-pop ngp-lineage">
+          <div class="ngp-lin-head">
+            <span class="ngp-lin-title"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v4.5M8 7l-3.6 6M8 7l3.6 6"/><circle cx="8" cy="2.6" r="1.2"/><circle cx="4.2" cy="13.2" r="1.2"/><circle cx="11.8" cy="13.2" r="1.2"/></svg>二周目图谱</span>
+            <span class="ngp-arc-row">
+              <button type="button" class="ngp-tbtn">刷新</button>
+              <button type="button" class="ngp-tbtn">取消</button>
+            </span>
+          </div>
+          <div class="ngp-lin-list">
+            <button type="button" class="ngp-lin-row" style="padding-left:8px">
+              <span class="ngp-lin-main"><span class="ngp-lin-label">重构导出模块</span><span class="ngp-lin-meta">#3f9a2c10</span></span>
+            </button>
+            <button type="button" class="ngp-lin-row" style="padding-left:22px">
+              <span class="ngp-lin-main"><span class="ngp-lin-label">把检测到同装的情况写进说明</span><span class="ngp-lin-meta">#a71c04e2 · 切在第 128 条</span></span>
+            </button>
+            <button type="button" class="ngp-lin-row ngp-lin-row--current" style="padding-left:36px" aria-current="true">
+              <span class="ngp-lin-main"><span class="ngp-lin-label">那要不要在设置里加一个开关</span><span class="ngp-lin-meta">#b5209d7f · 切在第 46 条 · 运行中</span></span>
+              <span class="ngp-badge ngp-badge--ok">当前</span>
+            </button>
+            <button type="button" class="ngp-lin-row" style="padding-left:22px">
+              <span class="ngp-lin-main"><span class="ngp-lin-label">另一条支线：先做图谱还是先做 diff</span><span class="ngp-lin-meta">#0c8813aa · 切在第 128 条 · 会话已不在</span></span>
+            </button>
+          </div>
+          <div class="ngp-lin-foot">点一个节点切过去；「切在第 N 条」是它从父会话分叉的事件位置。</div>
+        </div>
       </div>
     </div>
   </div>

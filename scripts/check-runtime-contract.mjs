@@ -258,6 +258,16 @@ const CONTRACTS = [
       { label: "插件详情页 renderSlot(`plugins.bundle.config`,{view:`page`},{entryKey:pkg.name})", re: /renderSlot\(`plugins\.bundle\.config`,\{view:`page`\},\{entryKey:pkg\.name\}/ },
     ],
   },
+  {
+    id: "C13",
+    title: "dsh-client-ui-conversation: 会话头部标题旁动作槽 conversation.session.header.actions（list/session）存在并被渲染",
+    why: "0.3.0 的「二周目图谱」入口挂在 conversation.session.header.actions（session 作用域，inject sessionId）；槽名、kind/scope 或 renderSlot 调用变化会让图谱入口从会话头部消失（不影响回退与存档）。",
+    files: ["dsh-client-ui-conversation/lib/client.js"],
+    needs: [
+      { label: "slot 契约 conversation.session.header.actions: {kind:`list`, scope:`session`}", re: /"conversation\.session\.header\.actions":\{kind:`list`,scope:`session`\}/ },
+      { label: "头部渲染侧 renderSlot(`conversation.session.header.actions`, …)", re: /renderSlot\(`conversation\.session\.header\.actions`,/ },
+    ],
+  },
 ];
 //#endregion
 

@@ -131,6 +131,20 @@ window.__ModuleLoader__.load({
       arcImportDone: "导入完成：写入 {written} 个文件，跳过 {skipped} 个已存在的文件",
       arcImportFailed: "导入失败：{message}",
       arcTransferHint: "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。",
+      lineageOpen: "二周目图谱",
+      lineageTitle: "二周目图谱",
+      lineageLoading: "正在读取分叉记录…",
+      lineageFailed: "读取失败：{message}",
+      lineageRetry: "重试",
+      lineageRefresh: "刷新",
+      lineageEmpty: "还没有分叉记录。用「回退到此」重开一次，这里会多出一条分支。",
+      lineageCurrent: "当前",
+      lineageForkAt: "切在第 {seq} 条",
+      lineageMissing: "会话已不在",
+      lineageRunning: "运行中",
+      lineageOpenFailed: "切换失败：{message}",
+      lineageHint: "点节点切换会话",
+      lineageUntitled: "未命名会话",
     };
     const EN = {
       rollback: "Roll back here",
@@ -240,6 +254,20 @@ window.__ModuleLoader__.load({
       arcImportDone: "Import finished: {written} files written, {skipped} existing files skipped",
       arcImportFailed: "Import failed: {message}",
       arcTransferHint: "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files.",
+      lineageOpen: "NG+ graph",
+      lineageTitle: "NG+ graph",
+      lineageLoading: "Reading branches…",
+      lineageFailed: "Could not load: {message}",
+      lineageRetry: "Retry",
+      lineageRefresh: "Refresh",
+      lineageEmpty: "No branches yet. Rewind to a question once and a branch will show up here.",
+      lineageCurrent: "Current",
+      lineageForkAt: "cut after event {seq}",
+      lineageMissing: "session is gone",
+      lineageRunning: "running",
+      lineageOpenFailed: "Could not switch: {message}",
+      lineageHint: "Click a node to switch",
+      lineageUntitled: "Untitled session",
     };
 
     // ---- module-level state ----
@@ -650,6 +678,7 @@ window.__ModuleLoader__.load({
     const ChevronLeftIcon = () => h("svg", svgProps, h("path", { d: "m10 4-4 4 4 4" }));
     const WarnIcon = () => h("svg", svgProps, h("path", { d: "M8 2.6 14.2 13H1.8z" }), h("path", { d: "M8 6.6v3" }), h("path", { d: "M8 11.4h.01" }));
     const ArchiveIcon = () => h("svg", svgProps, h("rect", { x: 2.5, y: 3.5, width: 11, height: 3, rx: 1 }), h("path", { d: "M4 6.5v6a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-6" }), h("path", { d: "M6.5 9.5h3" }));
+    const LineageIcon = () => h("svg", svgProps, h("path", { d: "M8 2.5v4.5M8 7l-3.6 6M8 7l3.6 6" }), h("circle", { cx: 8, cy: 2.6, r: 1.2 }), h("circle", { cx: 4.2, cy: 13.2, r: 1.2 }), h("circle", { cx: 11.8, cy: 13.2, r: 1.2 }));
 
     /**
      * Last line of defence: if anything below throws during render, unmount the
@@ -1417,6 +1446,191 @@ window.__ModuleLoader__.load({
         detailBox);
     }
 
+    // ---- 0.3.0 M5: 二周目图谱（会话头部入口 + 分叉树面板） ----
+    // 槽位 conversation.session.header.actions（list/session）：标题旁的会话级动作；宿主说明该区域会裁剪溢出，
+    // 所以面板跟回退确认条一样用 position: fixed 悬浮并按按钮 rect 定位/翻面。
+    function LineageMenu(props) {
+      const { sessionId, ctx } = props;
+      const tRef = useRef(typeof props?.t === "function" ? props.t : null);
+      if (typeof props?.t === "function") tRef.current = props.t;
+      const T = (key, params) => {
+        const fn = tRef.current;
+        if (typeof fn === "function") return fn(key, params);
+        return ZH[key] ?? key;
+      };
+      const sid = typeof sessionId === "string" ? sessionId : "";
+      const [open, setOpen] = useState(false);
+      const [tree, setTree] = useState(null);
+      const [error, setError] = useState("");
+      const [note, setNote] = useState("");
+      const mountedRef = useRef(true);
+      const anchorRef = useRef(null);
+      const floatRef = useRef(null);
+      const [pos, setPos] = useState(null);
+      useEffect(() => () => { mountedRef.current = false; }, []);
+
+      const load = async () => {
+        if (sid === "") return;
+        setError("");
+        try {
+          const value = await callApi("lineageTree", { sessionId: sid });
+          if (mountedRef.current) setTree(value ?? null);
+        } catch (err) {
+          if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+        }
+      };
+
+      const useIsoLayoutEffect = React.useLayoutEffect ?? useEffect;
+      useIsoLayoutEffect(() => {
+        if (!open) { setPos(null); return; }
+        const place = () => {
+          safeDom(() => {
+            const a = anchorRef.current, p = floatRef.current;
+            if (!a || !p) return;
+            const r = a.getBoundingClientRect();
+            const vw = window.innerWidth, vh = window.innerHeight;
+            const w = p.offsetWidth || 340, h = p.offsetHeight || 200;
+            const left = Math.round(Math.max(8, Math.min(r.left, vw - w - 8)));
+            let top = Math.round(r.bottom + 6);
+            if (top + h > vh - 8) top = Math.round(Math.max(8, r.top - h - 6));
+            setPos((old) => (old !== null && old.left === left && old.top === top ? old : { left, top }));
+          });
+        };
+        place();
+        window.addEventListener("resize", place);
+        window.addEventListener("scroll", place, true);
+        return () => {
+          window.removeEventListener("resize", place);
+          window.removeEventListener("scroll", place, true);
+        };
+      }, [open, tree, error, note, sid]);
+
+      useEffect(() => {
+        if (!open) return;
+        const onKey = (e) => { if (e.key === "Escape") { setOpen(false); setNote(""); } };
+        const onDown = (e) => {
+          safeDom(() => {
+            const target = e.target;
+            const a = anchorRef.current, p = floatRef.current;
+            if (a && a.contains(target)) return;
+            if (p && p.contains(target)) return;
+            setOpen(false);
+            setNote("");
+          });
+        };
+        document.addEventListener("keydown", onKey, true);
+        document.addEventListener("mousedown", onDown, true);
+        return () => {
+          document.removeEventListener("keydown", onKey, true);
+          document.removeEventListener("mousedown", onDown, true);
+        };
+      }, [open]);
+
+      if (sid === "") return null;
+
+      const toggle = () => {
+        setNote("");
+        if (open) { setOpen(false); return; }
+        setOpen(true);
+        setTree(null);
+        void load();
+      };
+
+      const openNode = (node) => {
+        if (node === null || node === undefined || node.id === undefined) return;
+        if (node.id === sid) { setOpen(false); return; }
+        if (node.exists === false) { setNote(T("lineageMissing")); return; }
+        const result = safeCompute({ ok: false, message: "" }, () => {
+          ctx.uiWorkspace.openSession(node.id);
+          return { ok: true, message: "" };
+        });
+        if (result.ok) { setOpen(false); setNote(""); }
+        else setNote(T("lineageOpenFailed", { message: result.message }));
+      };
+
+      const nodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+      const byId = new Map(nodes.map((node) => [node.id, node]));
+      const depthOf = (node) => {
+        let depth = 0, walk = node, seen = new Set();
+        while (walk && walk.parentId !== null && walk.parentId !== undefined && byId.has(walk.parentId) && !seen.has(walk.id)) {
+          seen.add(walk.id);
+          walk = byId.get(walk.parentId);
+          depth += 1;
+        }
+        return depth;
+      };
+      const labelOf = (node) => {
+        const row = safeCompute(undefined, () => ctx.sessions.list.getSnapshot().byId[node.id]);
+        const title = typeof row?.title === "string" && row.title !== "" ? row.title : "";
+        if (node.parentId !== null && typeof node.summary === "string" && node.summary !== "") return node.summary;
+        if (title !== "") return title;
+        return T("lineageUntitled");
+      };
+      const metaOf = (node) => {
+        const row = safeCompute(undefined, () => ctx.sessions.list.getSnapshot().byId[node.id]);
+        const parts = [`#${String(node.id).slice(0, 8)}`];
+        if (Number.isInteger(node.atSeq)) parts.push(T("lineageForkAt", { seq: node.atSeq }));
+        if (node.exists === false) parts.push(T("lineageMissing"));
+        else if (row?.running === true) parts.push(T("lineageRunning"));
+        return parts.join(" · ");
+      };
+
+      const rows = nodes.map((node) => {
+        const indent = 8 + depthOf(node) * 14;
+        const classes = node.isCurrent ? "ngp-lin-row ngp-lin-row--current" : "ngp-lin-row";
+        return h("button", {
+          key: node.id,
+          type: "button",
+          className: classes,
+          style: { paddingLeft: indent },
+          title: String(node.id),
+          "aria-current": node.isCurrent ? "true" : undefined,
+          "data-dsh-ngplus-lineage-node": node.id,
+          onClick: () => openNode(node)
+        },
+          h("span", { className: "ngp-lin-main" },
+            h("span", { className: "ngp-lin-label" }, labelOf(node)),
+            h("span", { className: "ngp-lin-meta" }, metaOf(node))),
+          node.isCurrent ? h("span", { className: "ngp-badge ngp-badge--ok" }, T("lineageCurrent")) : null);
+      });
+
+      let body;
+      if (error !== "") {
+        body = h("div", { className: "ngp-lin-status" },
+          h("span", { className: "ngp-note ngp-note--error" }, T("lineageFailed", { message: error })),
+          h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", onClick: () => void load() }, T("lineageRetry")));
+      } else if (tree === null) {
+        body = h("div", { className: "ngp-lin-status ngp-arc-muted" }, T("lineageLoading"));
+      } else if (nodes.length <= 1) {
+        body = h("div", { className: "ngp-lin-status ngp-arc-muted" }, T("lineageEmpty"));
+      } else {
+        body = h("div", { className: "ngp-lin-list" }, rows);
+      }
+
+      return h(React.Fragment, null,
+        h("button", {
+          ref: anchorRef,
+          type: "button",
+          className: open ? "ngp-hbtn ngp-hbtn--on" : "ngp-hbtn",
+          title: T("lineageOpen"),
+          "aria-label": T("lineageOpen"),
+          "aria-expanded": open ? "true" : "false",
+          "data-dsh-ngplus-lineage-trigger": "1",
+          onClick: toggle
+        }, h(LineageIcon)),
+        open ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-float", style: { position: "fixed", zIndex: 1000, left: pos !== null ? pos.left : -9999, top: pos !== null ? pos.top : -9999 } },
+          h("div", { className: "ngp-pop ngp-lineage", "data-dsh-ngplus-lineage-panel": "1" },
+            h("div", { className: "ngp-lin-head" },
+              h("span", { className: "ngp-lin-title" }, h(LineageIcon), T("lineageTitle")),
+              h("span", { className: "ngp-arc-row" },
+                h("button", { type: "button", className: "ngp-tbtn", onClick: () => void load() }, T("lineageRefresh")),
+                h("button", { type: "button", className: "ngp-tbtn", "aria-label": T("cancel"), onClick: () => { setOpen(false); setNote(""); } }, T("cancel")))),
+            body,
+            note !== "" ? h("div", { className: "ngp-note ngp-note--error" }, note) : null,
+            nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null))
+        : null);
+    }
+
     return {
       inject: ["slots", "sessions", "workspaces", "uiWorkspace", "locale"],
       apply(ctx) {
@@ -1548,9 +1762,28 @@ window.__ModuleLoader__.load({
             ".ngp-warn{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--ngp-warn-soft);background:var(--ngp-warn-soft);border-radius:var(--ngp-radius-md);padding:10px 12px;color:var(--ngp-txt-2);font-size:var(--ngp-fs-sm);line-height:1.6}",
             ".ngp-warn__icon{flex:none;width:16px;height:16px;color:var(--ngp-warn);margin-top:2px}",
 
+            /* 0.3.0 M5 图谱：头部按钮 + 分叉树面板 */
+            ".ngp-hbtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:1px solid transparent;border-radius:var(--ngp-radius-sm);background:transparent;color:var(--ngp-txt-2);cursor:pointer;flex:none;transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease,border-color var(--ngp-t-fast) ease}",
+            ".ngp-hbtn:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}",
+            ".ngp-hbtn:focus-visible{outline:none;border-color:var(--ngp-accent);box-shadow:0 0 0 2px var(--ngp-accent-soft)}",
+            ".ngp-hbtn--on{background:var(--ngp-accent-soft);color:var(--ngp-accent)}",
+            ".ngp-lineage{width:340px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;align-items:stretch;gap:var(--ngp-gap-2)}",
+            ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
+            ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
+            ".ngp-lin-list{display:flex;flex-direction:column;gap:2px}",
+            ".ngp-lin-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;border-radius:var(--ngp-radius-sm);font:inherit;transition:background var(--ngp-t-fast) ease}",
+            ".ngp-lin-row:hover{background:var(--ngp-hover)}",
+            ".ngp-lin-row:focus-visible{outline:none;border-color:var(--ngp-accent)}",
+            ".ngp-lin-row--current{background:var(--ngp-accent-soft)}",
+            ".ngp-lin-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}",
+            ".ngp-lin-label{font-size:var(--ngp-fs-sm);color:var(--ngp-txt-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-lin-meta{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-lin-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}",
+            ".ngp-lin-foot{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}",
+
             /* 动效减弱 */
             "@media (prefers-reduced-motion: reduce){",
-            ".ngp-btn,.ngp-tbtn,.ngp-row,.ngp-trigger,.ngp-input{transition:none}}"
+            ".ngp-btn,.ngp-tbtn,.ngp-row,.ngp-hbtn,.ngp-lin-row,.ngp-trigger,.ngp-input{transition:none}}"
           ].join("");
           document.head.appendChild(style);
           return () => style.remove();
@@ -1566,6 +1799,11 @@ window.__ModuleLoader__.load({
 
         // 设置 → 插件 → 二周目：存档面板。0.2.3-alpha.1 起官方用 plugins.bundle.config（按包名）挂插件详情页；
         // 老宿主没有这个槽时 slots.inject 等不到声明，其余功能不受影响。
+        // 0.3.0 M5：会话头部标题旁挂「二周目图谱」入口（conversation.session.header.actions 自 0.3.x 起稳定提供）。
+        ctx.slots.inject("conversation.session.header.actions", () => ctx.slots.register({
+          name: "conversation.session.header.actions", id: "dsh-ngplus-lineage", order: 80, locale: NS, inject: (sessionId) => ({ sessionId })
+        }, (p) => guardSlot("conversation.session.header.actions", LineageMenu({ ...p, ctx }))));
+
         ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({
           name: "plugins.bundle.config", key: SELF_NAME, locale: NS
         }, (p) => guardSlot("plugins.bundle.config", ArchivePanel({ ...p, ctx }))));

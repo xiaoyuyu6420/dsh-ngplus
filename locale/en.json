@@ -109,5 +109,19 @@
   "arcImportCancel": "Cancel",
   "arcImportDone": "Import finished: {written} files written, {skipped} existing files skipped",
   "arcImportFailed": "Import failed: {message}",
-  "arcTransferHint": "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files."
+  "arcTransferHint": "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files.",
+  "lineageOpen": "NG+ graph",
+  "lineageTitle": "NG+ graph",
+  "lineageLoading": "Reading branches…",
+  "lineageFailed": "Could not load: {message}",
+  "lineageRetry": "Retry",
+  "lineageRefresh": "Refresh",
+  "lineageEmpty": "No branches yet. Rewind to a question once and a branch will show up here.",
+  "lineageCurrent": "Current",
+  "lineageForkAt": "cut after event {seq}",
+  "lineageMissing": "session is gone",
+  "lineageRunning": "running",
+  "lineageOpenFailed": "Could not switch: {message}",
+  "lineageHint": "Click a node to switch",
+  "lineageUntitled": "Untitled session"
 }

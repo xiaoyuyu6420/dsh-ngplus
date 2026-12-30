@@ -109,5 +109,19 @@
   "arcImportCancel": "取消",
   "arcImportDone": "导入完成：写入 {written} 个文件，跳过 {skipped} 个已存在的文件",
   "arcImportFailed": "导入失败：{message}",
-  "arcTransferHint": "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。"
+  "arcTransferHint": "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。",
+  "lineageOpen": "二周目图谱",
+  "lineageTitle": "二周目图谱",
+  "lineageLoading": "正在读取分叉记录…",
+  "lineageFailed": "读取失败：{message}",
+  "lineageRetry": "重试",
+  "lineageRefresh": "刷新",
+  "lineageEmpty": "还没有分叉记录。用「回退到此」重开一次，这里会多出一条分支。",
+  "lineageCurrent": "当前",
+  "lineageForkAt": "切在第 {seq} 条",
+  "lineageMissing": "会话已不在",
+  "lineageRunning": "运行中",
+  "lineageOpenFailed": "切换失败：{message}",
+  "lineageHint": "点节点切换会话",
+  "lineageUntitled": "未命名会话"
 }
