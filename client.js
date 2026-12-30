@@ -102,6 +102,8 @@ window.__ModuleLoader__.load({
       arcCancel: "取消",
       arcVerifyOk: "校验通过：{files} 个文件都在，内容一致",
       arcVerifyBad: "校验失败：缺失 {missing} 个，内容不一致 {mismatched} 个",
+      arcBadgeOk: "校验通过",
+      arcBadgeBad: "未通过",
       arcDrillOk: "演练通过：{sessions} 个会话、{files} 个文件解到临时目录逐份校验后已清理",
       arcDrillBad: "演练失败：{count} 个文件没通过校验",
       arcRestore: "找回",
@@ -197,6 +199,8 @@ window.__ModuleLoader__.load({
       arcCancel: "Cancel",
       arcVerifyOk: "Verified: all {files} files are present and match",
       arcVerifyBad: "Verification failed: {missing} missing, {mismatched} mismatched",
+      arcBadgeOk: "Verified",
+      arcBadgeBad: "Failed",
       arcDrillOk: "Drill passed: {sessions} sessions / {files} files extracted to a temp dir, re-checked and cleaned up",
       arcDrillBad: "Drill failed: {count} files did not verify",
       arcRestore: "Restore",
@@ -598,7 +602,8 @@ window.__ModuleLoader__.load({
     let uiPrimitives = null;
     try { uiPrimitives = require("@deepseek-ai/dsh-client-ui-primitives/client"); } catch { uiPrimitives = null; }
     const svgProps = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
-    const UndoIcon = () => h("svg", svgProps, h("path", { d: "M4.2 6.5h5.3a3.5 3.5 0 0 1 0 7H5.5" }), h("path", { d: "M6.8 3.6 3.6 6.5l3.2 2.9" }));
+    // 回退 = 回到上一周目:环形回退箭头(弧线 + 回箭头),是 NG+ 的主母题。
+    const UndoIcon = () => h("svg", svgProps, h("path", { d: "M4.4 6.4h5.1a3.3 3.3 0 0 1 0 6.6H6" }), h("path", { d: "M7.1 3.5 4.3 6.4l2.8 2.8" }));
     const EditIcon = (uiPrimitives && uiPrimitives.IconEditOutlineRegular) || (() => h("svg", svgProps, h("path", { d: "M11.2 2.8 13.2 4.8 5.4 12.6l-3 .9.9-3z" }), h("path", { d: "m10.2 3.8 2 2" })));
     const RegenerateIcon = (uiPrimitives && uiPrimitives.IconRefreshOutlineRegular) || (() => h("svg", svgProps, h("path", { d: "M13 8a5 5 0 1 1-1.5-3.5" }), h("path", { d: "M13 2v3h-3" })));
     const CopyIcon = (uiPrimitives && uiPrimitives.IconCopyOutlineRegular) || (() => h("svg", svgProps, h("rect", { x: 5, y: 5, width: 8, height: 8, rx: 1 }), h("path", { d: "M3 11V4a1 1 0 0 1 1-1h7" })));
@@ -606,8 +611,11 @@ window.__ModuleLoader__.load({
     const ContinueIcon = () => h("svg", { ...svgProps, fill: "currentColor", stroke: "none" }, h("path", { d: "M5 3l8 5-8 5z" }));
     const HistoryIcon = () => h("svg", svgProps, h("path", { d: "M3 12a9 9 0 1 1 1.5-6.5" }), h("path", { d: "M3 3v4h4" }), h("path", { d: "M8 5v4l3 2" }));
     const PhraseIcon = () => h("svg", { ...svgProps, strokeWidth: 1.5 }, h("path", { d: "M3 5h10M5 3h6l2 2v9H5z" }), h("path", { d: "M6 9h4M6 11h2" }));
-
-    const textButtonStyle = { border: "none", background: "transparent", cursor: "pointer", color: "var(--dsw-alias-label-secondary, inherit)", padding: "0 6px", height: 22, borderRadius: 6, fontSize: 12 };
+    const RestIcon = () => h("svg", svgProps, h("path", { d: "M4.5 8h7v2a2.5 2.5 0 0 1-2.5 2.5h-2A2.5 2.5 0 0 1 4.5 10z" }), h("path", { d: "M11.5 8.5h1a1.5 1.5 0 0 1 0 3h-1" }), h("path", { d: "M6 3.5c.6.6.6 1.4 0 2M9 3.5c.6.6.6 1.4 0 2" }));
+    const ChevronRightIcon = () => h("svg", svgProps, h("path", { d: "m6 4 4 4-4 4" }));
+    const ChevronLeftIcon = () => h("svg", svgProps, h("path", { d: "m10 4-4 4 4 4" }));
+    const WarnIcon = () => h("svg", svgProps, h("path", { d: "M8 2.6 14.2 13H1.8z" }), h("path", { d: "M8 6.6v3" }), h("path", { d: "M8 11.4h.01" }));
+    const ArchiveIcon = () => h("svg", svgProps, h("rect", { x: 2.5, y: 3.5, width: 11, height: 3, rx: 1 }), h("path", { d: "M4 6.5v6a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-6" }), h("path", { d: "M6.5 9.5h3" }));
 
     /**
      * Last line of defence: if anything below throws during render, unmount the
@@ -836,49 +844,46 @@ window.__ModuleLoader__.load({
         });
       };
 
-      const chip = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: "12px", color: "var(--dsw-alias-label-secondary, inherit)" };
       // 悬浮面板容器 + 不透明底(盖在正文/输入框上方时不透字);data-action-ongoing 沿用宿主
       // 约定,让"悬停才显示"的操作行在面板打开期间保持可见。
-      const popover = { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 };
-      const panelSurface = { background: "var(--dsw-alias-bg-layer-2, #fff)", boxShadow: "0 6px 18px rgba(0, 0, 0, 0.14)", borderRadius: "8px" };
+      const floatStyle = { position: "fixed", zIndex: 1000, left: floatPos !== null ? floatPos.left : -9999, top: floatPos !== null ? floatPos.top : -9999 };
 
       return h("div",
-        { ref: anchorRef, "data-action-ongoing": hasPopover ? "1" : undefined, style: { display: "inline-flex", alignItems: "center", margin: "0 0 0 4px", order: 999 }, "data-dsh-ngplus-actions": `t${info.turn}` },
-        h("div", { style: { display: "flex", alignItems: "center", gap: 8, height: 28 } },
+        { ref: anchorRef, className: "ngp-root", "data-action-ongoing": hasPopover ? "1" : undefined, style: { display: "inline-flex", alignItems: "center", margin: "0 0 0 4px", order: 999 }, "data-dsh-ngplus-actions": `t${info.turn}` },
+        h("div", { className: "ngp-actions", style: { display: "flex", alignItems: "center", gap: 8, height: 28 } },
           h("button", {
-            type: "button", className: "rc-icon-btn", disabled: busy,
-            style: confirming ? { color: "#fff", background: "#d9534f" } : undefined,
+            type: "button", className: confirming ? "ngp-btn ngp-btn--active" : "ngp-btn", disabled: busy,
             title: confirming ? t("rollbackConfirm") : t("rollback"), "aria-label": confirming ? t("rollbackConfirm") : t("rollback"), onClick: onRollback
           }, h(UndoIcon)),
-          canEdit ? h("button", { type: "button", className: "rc-icon-btn", disabled: busy, title: t("edit"), "aria-label": t("edit"), onClick: onEdit }, h(EditIcon)) : null,
-          h("button", { type: "button", className: "rc-icon-btn", disabled: busy, title: t("regenerate"), "aria-label": t("regenerate"), onClick: () => void onRegenerate() }, h(RegenerateIcon)),
-          h("button", { type: "button", className: "rc-icon-btn", title: t("copyMarkdown"), "aria-label": t("copyMarkdown"), onClick: () => void onCopy() }, h(CopyIcon)),
-          h("button", { type: "button", className: "rc-icon-btn", style: starred ? { color: "var(--dsw-alias-label-secondary)" } : undefined, title: starred ? t("starRemove") : t("star"), "aria-label": starred ? t("starRemove") : t("star"), onClick: onStar }, h(StarIcon, { filled: starred }))
+          canEdit ? h("button", { type: "button", className: "ngp-btn", disabled: busy, title: t("edit"), "aria-label": t("edit"), onClick: onEdit }, h(EditIcon)) : null,
+          h("button", { type: "button", className: "ngp-btn", disabled: busy, title: t("regenerate"), "aria-label": t("regenerate"), onClick: () => void onRegenerate() }, h(RegenerateIcon)),
+          h("button", { type: "button", className: "ngp-btn", title: t("copyMarkdown"), "aria-label": t("copyMarkdown"), onClick: () => void onCopy() }, h(CopyIcon)),
+          h("button", { type: "button", className: starred ? "ngp-btn ngp-btn--star-on" : "ngp-btn", title: starred ? t("starRemove") : t("star"), "aria-label": starred ? t("starRemove") : t("star"), onClick: onStar }, h(StarIcon, { filled: starred }))
         ),
-        hasPopover ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", style: { position: "fixed", zIndex: 1000, left: floatPos !== null ? floatPos.left : -9999, top: floatPos !== null ? floatPos.top : -9999, ...popover } },
-        editing ? h("div", { style: { ...chip, ...panelSurface, flexDirection: "column", alignItems: "stretch", gap: 6, padding: "6px 8px", border: "1px solid var(--dsw-alias-border-l1, #333)", width: 380, maxWidth: "70vw" } },
+        hasPopover ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-float", style: floatStyle },
+        editing ? h("div", { className: "ngp-pop ngp-edit", style: { width: 380, maxWidth: "70vw" } },
           h("textarea", {
             value: editText, onChange: (e) => setEditText(e.target.value), rows: 3, autoFocus: true, placeholder: t("editPlaceholder"),
-            style: { width: "100%", boxSizing: "border-box", resize: "vertical", fontSize: 13, lineHeight: 1.5, padding: 6, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l1, #333)", background: "transparent", color: "inherit", fontFamily: "inherit" },
+            className: "ngp-input",
             onKeyDown: (e) => { if (e.key === "Escape") cancelEdit(); }
           }),
-          h("label", { style: { ...chip, cursor: "pointer" } },
+          h("label", { className: "ngp-check" },
             h("input", { type: "checkbox", checked: editRollback, onChange: (e) => setEditRollback(e.target.checked) }),
             t("editRollback")),
-          h("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6 } },
-            h("button", { type: "button", style: textButtonStyle, onClick: cancelEdit }, t("cancel")),
-            h("button", { type: "button", style: textButtonStyle, disabled: busy || editText.trim() === "", onClick: () => void confirmEdit() }, t("editConfirm")))
+          h("div", { className: "ngp-foot" },
+            h("button", { type: "button", className: "ngp-tbtn", onClick: cancelEdit }, t("cancel")),
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy || editText.trim() === "", onClick: () => void confirmEdit() }, t("editConfirm")))
         ) : null,
-        confirming ? h("div", { style: { ...chip, ...panelSurface, padding: "4px 8px", border: "1px solid var(--dsw-alias-border-l1, #333)", flexWrap: "wrap", maxWidth: "70vw" } },
-          h("label", { style: chip },
+        confirming ? h("div", { className: "ngp-pop ngp-confirm", style: { maxWidth: "70vw" } },
+          h("label", { className: "ngp-check" },
             h("input", { type: "checkbox", checked: restoreFiles, onChange: (e) => setRestoreFiles(e.target.checked) }),
             t("restoreFiles")),
           restoreFiles
-            ? h("span", { style: { fontSize: 12, opacity: 0.75 }, "data-dsh-ngplus-preview": "1" },
+            ? h("span", { className: "ngp-preview", "data-dsh-ngplus-preview": "1" },
                 preview === null
                   ? t("rollbackPreviewChecking")
                   : preview.ok === false
-                    ? t("rollbackPreviewFailed", { message: preview.message })
+                    ? h("span", { className: "ngp-note--error" }, t("rollbackPreviewFailed", { message: preview.message }))
                     : preview.mode === "none"
                       ? t("rollbackPreviewNone")
                       : preview.restored === 0 && preview.deleted === 0
@@ -887,11 +892,12 @@ window.__ModuleLoader__.load({
                           ? t("rollbackPreviewPartial", { restored: preview.restored, deleted: preview.deleted, skipped: preview.skipped })
                           : t("rollbackPreview", { restored: preview.restored, deleted: preview.deleted }))
             : null,
-          h("button", { type: "button", style: textButtonStyle, onClick: () => { setConfirming(false); void doRollback(restoreFiles, canEdit ? info.userText : undefined); } }, t("confirm")),
-          h("button", { type: "button", style: textButtonStyle, onClick: () => { setConfirming(false); setPreview(null); } }, t("cancel"))
+          h("div", { className: "ngp-foot" },
+            h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setConfirming(false); setPreview(null); } }, t("cancel")),
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", onClick: () => { setConfirming(false); void doRollback(restoreFiles, canEdit ? info.userText : undefined); } }, t("confirm")))
         ) : null,
-        busy ? h("div", { style: { ...chip, ...panelSurface, padding: "4px 8px" } }, t("rollbackBusy")) : null,
-        note !== null ? h("div", { style: { ...chip, ...panelSurface, padding: "4px 8px", color: note.tone === "error" ? "#d9534f" : undefined } }, note.text) : null
+        busy ? h("div", { className: "ngp-pop ngp-note" }, t("rollbackBusy")) : null,
+        note !== null ? h("div", { className: note.tone === "error" ? "ngp-pop ngp-note ngp-note--error" : "ngp-pop ngp-note ngp-note--info" }, note.text) : null
         ) : null
       );
     }
@@ -910,20 +916,6 @@ window.__ModuleLoader__.load({
         return () => { if (currentSessionId === sessionId) currentSessionId = null; };
       }, [sessionId]);
     }
-    const composerBtn = {
-      display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer",
-      border: "none", background: "transparent", padding: "4px",
-      color: "var(--dsw-alias-label-tertiary, inherit)", borderRadius: "6px"
-    };
-    const popBase = {
-      position: "absolute", bottom: "calc(100% + 6px)", left: 0, zIndex: 1000,
-      minWidth: 220, maxWidth: 340, maxHeight: 320, overflow: "auto",
-      background: "var(--dsw-alias-bg-layer-1, #fff)", color: "var(--dsw-alias-label-primary, inherit)",
-      border: "1px solid var(--dsw-alias-border-l1, #333)", borderRadius: "10px",
-      boxShadow: "0 8px 24px rgba(0,0,0,.18)", padding: 8
-    };
-    const popRow = { display: "block", width: "100%", textAlign: "left", padding: "6px 8px", border: "none", background: "transparent", color: "inherit", cursor: "pointer", borderRadius: "6px", fontSize: "13px" };
-
     // ---- composer quick menu ----
     // 原本这里有 5 个无文字小图标（提示词 / 继续 / 历史 / 收藏 / 心情）。反馈「看不懂、很乱」后
     // 收成一个带文字的「快捷 ▾」按钮 + 菜单：每项都有文字标签，不再占一排。
@@ -1029,58 +1021,63 @@ window.__ModuleLoader__.load({
 
       const menuRow = (label, onClick, opts = {}) => h("button", {
         type: "button",
-        style: { ...popRow, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 },
+        className: "ngp-row",
         disabled: opts.disabled === true,
         onClick
-      }, h("span", null, label), opts.hint === undefined ? null : h("span", { style: { opacity: 0.45, fontSize: 12 } }, opts.hint));
+      },
+        opts.icon === undefined ? null : h("span", { className: "ngp-row__icon" }, h(opts.icon)),
+        h("span", { className: "ngp-row__label" }, label),
+        opts.hint !== undefined
+          ? h("span", { className: "ngp-row__hint" }, opts.hint)
+          : opts.chevron === false ? null : h("span", { className: "ngp-row__icon" }, h(ChevronRightIcon)));
 
       if (rewindBlocked) return null;
-      return h("div", { ref: rootRef, style: { position: "relative", display: "inline-flex", alignItems: "center" } },
+      return h("div", { ref: rootRef, className: "ngp-root", style: { position: "relative", display: "inline-flex", alignItems: "center" } },
         h("button", {
           type: "button",
-          style: { ...composerBtn, fontSize: 13, gap: 2, padding: "4px 6px" },
+          className: "ngp-trigger",
           title: t("quickMenuTitle"),
           onClick: () => { if (open) close(); else { setOpen(true); setView("root"); } }
-        }, t("quickMenu"), h("span", { style: { fontSize: 10, opacity: 0.7 } }, "▾")),
-        open ? h("div", { style: { ...popBase, minWidth: 220 } },
+        }, h("span", null, t("quickMenu")), h("span", { className: "ngp-trigger__caret" }, "▾")),
+        open ? h("div", { className: "ngp-menu" },
           editing
-            ? h("div", null,
-                h("textarea", { style: { width: "100%", minHeight: 120, boxSizing: "border-box", background: "transparent", color: "inherit", border: "1px solid var(--dsw-alias-border-l1, #333)", borderRadius: "6px", padding: 6, fontSize: 13 }, value: draft, onChange: (e) => setDraft(e.target.value), placeholder: t("phraseHint") }),
-                h("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 6 } },
-                  h("button", { type: "button", style: popRow, onClick: save }, t("phraseSave")),
-                  h("button", { type: "button", style: popRow, onClick: () => setEditing(false) }, t("cancel"))))
+            ? h("div", { className: "ngp-menu__body" },
+                h("textarea", { className: "ngp-input ngp-input--area", value: draft, onChange: (e) => setDraft(e.target.value), placeholder: t("phraseHint") }),
+                h("div", { className: "ngp-foot" },
+                  h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: save }, t("phraseSave")),
+                  h("button", { type: "button", className: "ngp-tbtn", onClick: () => setEditing(false) }, t("cancel"))))
             : view === "root"
               ? h("div", null,
-                  menuRow(t("phrasePanel"), () => openView("phrases"), { hint: "›" }),
-                  menuRow(t("continueBtn"), () => void doContinue(), { hint: busy ? "…" : "⏎", disabled: busy }),
-                  menuRow(t("history"), () => openView("history"), { hint: "›" }),
-                  menuRow(t("starred"), () => openView("stars"), { hint: "›" }),
-                  menuRow(t("restReminder"), toggleRest, { hint: restOn ? t("restOn") : t("restOff") }),
-                  failed ? h("div", { style: { padding: "4px 8px", fontSize: 12, color: "#d9534f" } }, t("continueFailed")) : null)
+                  h("div", { className: "ngp-menu-group" },
+                    menuRow(t("continueBtn"), () => void doContinue(), { icon: ContinueIcon, chevron: false, hint: busy ? "…" : "⏎", disabled: busy })),
+                  h("div", { className: "ngp-menu-group" },
+                    menuRow(t("phrasePanel"), () => openView("phrases"), { icon: PhraseIcon }),
+                    menuRow(t("history"), () => openView("history"), { icon: HistoryIcon }),
+                    menuRow(t("starred"), () => openView("stars"), { icon: StarIcon })),
+                  h("div", { className: "ngp-menu-group" },
+                    menuRow(t("restReminder"), toggleRest, { icon: RestIcon, chevron: false, hint: restOn ? t("restOn") : t("restOff") })),
+                  failed ? h("div", { className: "ngp-note ngp-note--error" }, t("continueFailed")) : null)
               : view === "phrases"
-                ? h("div", null,
-                    menuRow("‹ " + t("quickBack"), () => setView("root")),
-                    phrases.length === 0 ? h("div", { style: { ...popRow, cursor: "default", opacity: 0.6 } }, t("phraseEmpty")) : null,
-                    phrases.map((p) => h("button", { key: p, type: "button", style: popRow, onClick: () => insert(p) }, p)),
-                    h("div", { style: { display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 4, borderTop: "1px solid var(--dsw-alias-border-l1, #333)", paddingTop: 6 } },
-                      h("button", { type: "button", style: popRow, onClick: () => { setDraft(phrases.join("\n")); setEditing(true); } }, t("phraseEdit"))))
+                ? h("div", { className: "ngp-menu__body" },
+                    menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
+                    phrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("phraseEmpty")) : null,
+                    phrases.map((p) => h("button", { key: p, type: "button", className: "ngp-row", onClick: () => insert(p) }, h("span", { className: "ngp-row__label" }, p))),
+                    h("div", { className: "ngp-foot ngp-foot--spaced" },
+                      h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setDraft(phrases.join("\n")); setEditing(true); } }, t("phraseEdit"))))
                 : view === "history"
-                  ? h("div", null,
-                      menuRow("‹ " + t("quickBack"), () => setView("root")),
+                  ? h("div", { className: "ngp-menu__body" },
+                      menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
                       items.length === 0
-                        ? h("div", { style: { ...popRow, cursor: "default", opacity: 0.6 } }, t("historyEmpty"))
-                        : items.slice().reverse().map((p, i) => h("button", { key: `${i}-${p.slice(0, 20)}`, type: "button", style: popRow, onClick: () => insert(p) }, p)))
-                  : h("div", null,
-                      menuRow("‹ " + t("quickBack"), () => setView("root")),
+                        ? h("div", { className: "ngp-menu-empty" }, t("historyEmpty"))
+                        : items.slice().reverse().map((p, i) => h("button", { key: `${i}-${p.slice(0, 20)}`, type: "button", className: "ngp-row", onClick: () => insert(p) }, h("span", { className: "ngp-row__label" }, p))))
+                  : h("div", { className: "ngp-menu__body" },
+                      menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
                       stars.length === 0
-                        ? h("div", { style: { ...popRow, cursor: "default", opacity: 0.6 } }, t("starredEmpty"))
-                        : stars.map((turn) => h("button", { key: String(turn), type: "button", style: popRow, onClick: () => { jumpToTurn(turn); close(); } }, t("starTurn", { turn }))))) : null,
-        mood !== null ? h("div", { style: {
-          position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: 84, zIndex: 1100,
-          background: "var(--dsw-alias-bg-layer-1, #fff)", color: "var(--dsw-alias-label-primary, inherit)",
-          border: "1px solid var(--dsw-alias-border-l1, #333)", borderRadius: "12px",
-          padding: "6px 12px", fontSize: "13px", boxShadow: "0 6px 20px rgba(0,0,0,.18)", whiteSpace: "nowrap"
-        } }, mood.text) : null
+                        ? h("div", { className: "ngp-menu-empty" }, t("starredEmpty"))
+                        : stars.map((turn) => h("button", { key: String(turn), type: "button", className: "ngp-row", onClick: () => { jumpToTurn(turn); close(); } },
+                            h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
+                            h("span", { className: "ngp-row__label" }, t("starTurn", { turn })))))) : null,
+        mood !== null ? h("div", { className: "ngp-mood" }, mood.text) : null
       );
     }
 
@@ -1100,11 +1097,6 @@ window.__ModuleLoader__.load({
       } catch { return ""; }
     }
 
-    const arcBox = { border: "1px solid var(--dsw-alias-border-l1, #333)", borderRadius: 8, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 };
-    const arcBtn = { ...textButtonStyle, border: "1px solid var(--dsw-alias-border-l1, #333)", padding: "3px 10px", height: "auto", fontSize: 12 };
-    const arcMuted = { fontSize: 12, color: "var(--dsw-alias-label-tertiary, inherit)", opacity: 0.8 };
-    const arcRow = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 };
-
     function ArchivePanel(props) {
       const view = props?.view === "summary" ? "summary" : "page";
       const tRef = useRef(typeof props?.t === "function" ? props.t : null);
@@ -1121,8 +1113,12 @@ window.__ModuleLoader__.load({
       const [note, setNote] = useState(null);
       const [confirmDelete, setConfirmDelete] = useState(null);
       const [confirmRestore, setConfirmRestore] = useState(null);
+      // 校验/演练结果徽标:Map<archiveId, ok>;只在本次面板会话内保留,刷新列表后不持久化。
+      const [badges, setBadges] = useState(() => new Map());
       const mountedRef = useRef(true);
       useEffect(() => () => { mountedRef.current = false; }, []);
+
+      const markBadge = (id, ok) => setBadges((prev) => { const next = new Map(prev); next.set(id, ok === true); return next; });
 
       const refresh = async () => {
         const [s, l] = await Promise.all([settle(callApi("status", {})), settle(callApi("archiveList", {}))]);
@@ -1133,7 +1129,7 @@ window.__ModuleLoader__.load({
       };
       useEffect(() => { void refresh(); }, []);
 
-      if (view === "summary") return h("div", { style: { fontSize: 13 } }, T("arcSummary"));
+      if (view === "summary") return h("div", { className: "ngp-root ngp-note" }, T("arcSummary"));
 
       const enabled = status === null ? true : status.archiveEnabled !== false;
       const archives = Array.isArray(list?.archives) ? list.archives : [];
@@ -1166,6 +1162,7 @@ window.__ModuleLoader__.load({
         const r = await act(`verify:${id}`, () => callApi("archiveVerify", { id }));
         if (r.ok) {
           const v = r.value ?? {};
+          markBadge(id, v.ok === true);
           setNote(v.ok
             ? { tone: "info", text: T("arcVerifyOk", { files: v.files ?? 0 }) }
             : { tone: "error", text: T("arcVerifyBad", { missing: (v.missing ?? []).length, mismatched: (v.mismatched ?? []).length }) });
@@ -1175,6 +1172,7 @@ window.__ModuleLoader__.load({
         const r = await act(`drill:${id}`, () => callApi("archiveDrill", { id }));
         if (r.ok) {
           const v = r.value ?? {};
+          markBadge(id, v.ok === true);
           setNote(v.ok
             ? { tone: "info", text: T("arcDrillOk", { sessions: v.sessions ?? 0, files: v.files ?? 0 }) }
             : { tone: "error", text: T("arcDrillBad", { count: (v.mismatched ?? []).length }) });
@@ -1205,10 +1203,10 @@ window.__ModuleLoader__.load({
         if (r.ok) await refresh();
       };
 
-      const header = h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } },
-        h("div", { style: { fontSize: 14, fontWeight: 600 } }, T("arcTitle")),
-        h("div", { style: arcMuted }, T("arcHint")),
-        status === null ? null : h("div", { style: arcMuted },
+      const header = h("div", { className: "ngp-arc-header" },
+        h("div", { className: "ngp-arc-title" }, h("span", { className: "ngp-row__icon" }, h(ArchiveIcon)), T("arcTitle")),
+        h("div", { className: "ngp-arc-muted" }, T("arcHint")),
+        status === null ? null : h("div", { className: "ngp-arc-muted" },
           T("arcDir") + "：" + String(status.dir ?? "") + " · " + T("arcStats", {
             archives: status.archives ?? 0,
             size: fmtBytes(status.archiveBytes),
@@ -1217,60 +1215,67 @@ window.__ModuleLoader__.load({
           })));
 
       const coinstall = status?.coinstalled?.rewind === true
-        ? h("div", { style: { ...arcBox, borderColor: "#d9a441" } }, T("arcCoinstall"))
+        ? h("div", { className: "ngp-warn" }, h("span", { className: "ngp-warn__icon" }, h(WarnIcon)), T("arcCoinstall"))
         : null;
 
-      const controls = h("div", { ...arcRow, marginTop: 4 },
-        h("button", { type: "button", style: { ...arcBtn, fontWeight: 600 }, disabled: busy !== "" || !enabled, onClick: () => void onBackup() }, busy === "backup" ? T("arcBusy") : T("arcBackup")),
-        h("button", { type: "button", style: arcBtn, disabled: busy !== "", onClick: () => { setNote(null); void refresh(); } }, T("arcRefresh")),
-        h("label", { style: { ...arcMuted, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" } },
+      const controls = h("div", { className: "ngp-arc-controls" },
+        h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy !== "" || !enabled, onClick: () => void onBackup() }, busy === "backup" ? T("arcBusy") : T("arcBackup")),
+        h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => { setNote(null); void refresh(); } }, T("arcRefresh")),
+        h("label", { className: "ngp-check ngp-check--muted" },
           h("input", { type: "checkbox", checked: enabled, disabled: busy !== "", onChange: (e) => void onToggle(e.target.checked) }),
           T("arcEnable")));
 
-      const noteBox = note === null ? null : h("div", { style: { fontSize: 12, color: note.tone === "error" ? "#d9534f" : undefined } }, note.text);
+      const noteBox = note === null ? null : h("div", { className: note.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, note.text);
+
+      const badgeFor = (id) => {
+        const ok = badges.get(id);
+        if (ok === undefined) return null;
+        return h("span", { className: ok ? "ngp-badge ngp-badge--ok" : "ngp-badge ngp-badge--bad" }, ok ? T("arcBadgeOk") : T("arcBadgeBad"));
+      };
 
       const rows = archives.map((a) => {
         const deleting = confirmDelete === a.id;
         const opened = detail !== null && detail.id === a.id;
-        return h("div", { key: a.id, style: arcBox },
-          h("div", { style: arcRow },
-            h("span", { style: { fontWeight: 600, fontSize: 13 } }, a.label || a.id),
-            h("span", { style: arcMuted }, fmtTime(a.createdAt)),
-            h("span", { style: arcMuted }, `${a.sessions} 会话 · ${a.files} 文件 · ${fmtBytes(a.bytes)}`)),
-          h("div", { style: arcRow },
-            h("button", { type: "button", style: arcBtn, disabled: busy !== "", onClick: () => void onVerify(a.id) }, busy === `verify:${a.id}` ? T("arcBusy") : T("arcVerify")),
-            h("button", { type: "button", style: arcBtn, disabled: busy !== "" || !enabled, onClick: () => void onDrill(a.id) }, busy === `drill:${a.id}` ? T("arcBusy") : T("arcDrill")),
-            h("button", { type: "button", style: arcBtn, disabled: busy !== "", onClick: () => void onDetail(a.id) }, opened ? T("arcDetailClose") : T("arcSessionsBtn")),
-            h("button", { type: "button", style: deleting ? { ...arcBtn, color: "#fff", background: "#d9534f" } : arcBtn, disabled: busy !== "", onClick: () => void onDelete(a.id) }, deleting ? T("arcConfirmDelete") : T("arcDelete")),
-            deleting ? h("button", { type: "button", style: arcBtn, onClick: () => setConfirmDelete(null) }, T("arcCancel")) : null));
+        return h("div", { key: a.id, className: "ngp-arc" },
+          h("div", { className: "ngp-arc-row" },
+            h("span", { className: "ngp-arc-label" }, a.label || a.id),
+            badgeFor(a.id),
+            h("span", { className: "ngp-arc-muted" }, fmtTime(a.createdAt)),
+            h("span", { className: "ngp-arc-muted" }, `${a.sessions} 会话 · ${a.files} 文件 · ${fmtBytes(a.bytes)}`)),
+          h("div", { className: "ngp-arc-row ngp-arc-row--actions" },
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => void onVerify(a.id) }, busy === `verify:${a.id}` ? T("arcBusy") : T("arcVerify")),
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => void onDrill(a.id) }, busy === `drill:${a.id}` ? T("arcBusy") : T("arcDrill")),
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => void onDetail(a.id) }, opened ? T("arcDetailClose") : T("arcSessionsBtn")),
+            h("button", { type: "button", className: deleting ? "ngp-tbtn ngp-tbtn--danger" : "ngp-tbtn ngp-tbtn--ghost-danger", disabled: busy !== "", onClick: () => void onDelete(a.id) }, deleting ? T("arcConfirmDelete") : T("arcDelete")),
+            deleting ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setConfirmDelete(null) }, T("arcCancel")) : null));
       });
 
-      const detailBox = detail === null ? null : h("div", { style: arcBox },
-        h("div", { style: { fontWeight: 600, fontSize: 13 } }, `${T("arcDetailTitle")} · ${detail.label || detail.id}`),
-        h("div", { style: arcMuted }, Array.isArray(detail.settings) && detail.settings.length > 0
+      const detailBox = detail === null ? null : h("div", { className: "ngp-arc ngp-arc--detail" },
+        h("div", { className: "ngp-arc-label" }, `${T("arcDetailTitle")} · ${detail.label || detail.id}`),
+        h("div", { className: "ngp-arc-muted" }, Array.isArray(detail.settings) && detail.settings.length > 0
           ? T("arcDetailSettings", { list: detail.settings.join("、") })
           : T("arcDetailSettingsNone")),
-        h("div", { style: arcMuted }, T("arcDetailSkills", { count: Array.isArray(detail.skills) ? detail.skills.length : 0 })),
-        h("div", { style: { fontSize: 13, fontWeight: 600, marginTop: 4 } }, T("arcDetailSessions", { count: Array.isArray(detail.sessions) ? detail.sessions.length : 0 })),
+        h("div", { className: "ngp-arc-muted" }, T("arcDetailSkills", { count: Array.isArray(detail.skills) ? detail.skills.length : 0 })),
+        h("div", { className: "ngp-arc-label ngp-arc-label--sub" }, T("arcDetailSessions", { count: Array.isArray(detail.sessions) ? detail.sessions.length : 0 })),
         !Array.isArray(detail.sessions) || detail.sessions.length === 0
-          ? h("div", { style: arcMuted }, T("arcDetailNone"))
+          ? h("div", { className: "ngp-arc-muted" }, T("arcDetailNone"))
           : detail.sessions.map((s) => {
               const key = `${detail.id}/${s.workspace}/${s.sessionId}`;
               const confirming = confirmRestore === key;
-              return h("div", { key, style: arcRow },
-                h("span", { style: { fontSize: 12, fontFamily: "monospace" } }, s.sessionId),
-                h("span", { style: arcMuted }, `${s.workspace} · ${fmtBytes(s.bytes)} · ${fmtTime(s.mtimeMs)}`),
-                h("button", { type: "button", style: confirming ? { ...arcBtn, color: "#fff", background: "#d9534f" } : arcBtn, disabled: busy !== "" || !enabled, onClick: () => void onRestore(detail.id, s.workspace, s.sessionId) }, confirming ? T("arcConfirmRestore") : T("arcRestore")),
-                confirming ? h("button", { type: "button", style: arcBtn, onClick: () => setConfirmRestore(null) }, T("arcCancel")) : null);
+              return h("div", { key, className: "ngp-arc-row" },
+                h("span", { className: "ngp-arc-id" }, s.sessionId),
+                h("span", { className: "ngp-arc-muted" }, `${s.workspace} · ${fmtBytes(s.bytes)} · ${fmtTime(s.mtimeMs)}`),
+                h("button", { type: "button", className: confirming ? "ngp-tbtn ngp-tbtn--primary" : "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => void onRestore(detail.id, s.workspace, s.sessionId) }, confirming ? T("arcConfirmRestore") : T("arcRestore")),
+                confirming ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setConfirmRestore(null) }, T("arcCancel")) : null);
             }));
 
-      return h("div", { style: { display: "flex", flexDirection: "column", gap: 8, fontSize: 13 } },
+      return h("div", { className: "ngp-root ngp-arc-panel" },
         header,
         coinstall,
         controls,
         noteBox,
-        archives.length === 0 && list !== null ? h("div", { style: arcMuted }, T("arcEmpty")) : null,
-        rows.length > 0 ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } }, rows) : null,
+        archives.length === 0 && list !== null ? h("div", { className: "ngp-menu-empty" }, T("arcEmpty")) : null,
+        rows.length > 0 ? h("div", { className: "ngp-arc-list" }, rows) : null,
         detailBox);
     }
 
@@ -1283,16 +1288,135 @@ window.__ModuleLoader__.load({
 
         ctx.effect(() => {
           const style = document.createElement("style");
+          // NG+ 设计 token:间距 / 圆角 / 字号 / 描边 / 阴影 / 动效全部走宿主主题变量 + 本地回退值;
+          // 强调色、危险、成功、警告是一套克制的本地小体系,浅色/深色都成立。
           style.textContent = [
-            /* 与官方 MessageIconActions .action 同款:28px 方形、6px 圆角、16px 图标、tertiary 色 */
-            ".rc-icon-btn{width:28px;height:28px;padding:6px;border:none;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary,inherit);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .15s ease,color .15s ease}",
-            ".rc-icon-btn svg{width:16px;height:16px;flex:none}",
-            ".rc-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-secondary,inherit)}",
-            ".rc-icon-btn:disabled{opacity:.4;cursor:default}"
+            ".ngp-root{",
+            "--ngp-gap-1:4px;--ngp-gap-2:6px;--ngp-gap-3:8px;--ngp-gap-4:10px;--ngp-gap-5:12px;",
+            "--ngp-radius-sm:var(--dsw-radius-sm,6px);--ngp-radius-md:8px;--ngp-radius-lg:10px;--ngp-radius-xl:12px;",
+            "--ngp-fs-xs:12px;--ngp-fs-sm:13px;--ngp-fs-md:14px;",
+            "--ngp-t-fast:120ms;--ngp-t-med:160ms;",
+            "--ngp-surface-1:var(--dsw-alias-bg-layer-1,#fff);",
+            "--ngp-surface-2:var(--dsw-alias-bg-layer-2,#f6f7f9);",
+            "--ngp-border:var(--dsw-alias-border-l1,rgba(15,23,42,.12));",
+            "--ngp-border-strong:var(--dsw-alias-border-l2,rgba(15,23,42,.2));",
+            "--ngp-txt-1:var(--dsw-alias-label-primary,#1f2329);",
+            "--ngp-txt-2:var(--dsw-alias-label-secondary,#4e5969);",
+            "--ngp-txt-3:var(--dsw-alias-label-tertiary,#86909c);",
+            "--ngp-hover:var(--dsw-alias-interactive-bg-hover,rgba(15,23,42,.06));",
+            "--ngp-accent:#5b62c8;--ngp-accent-soft:rgba(91,98,200,.12);",
+            "--ngp-danger:#c0453c;--ngp-danger-soft:rgba(192,69,60,.12);",
+            "--ngp-success:#2f8a63;--ngp-success-soft:rgba(47,138,99,.12);",
+            "--ngp-warn:#a9791f;--ngp-warn-soft:rgba(169,121,31,.13);",
+            "--ngp-shadow:0 6px 20px rgba(15,23,42,.14);",
+            "font-family:inherit;font-size:var(--ngp-fs-sm);color:var(--ngp-txt-1);}",
+            "@media (prefers-color-scheme: dark){",
+            ".ngp-root{",
+            "--ngp-surface-1:#1e2229;--ngp-surface-2:#262b33;",
+            "--ngp-border:rgba(255,255,255,.12);--ngp-border-strong:rgba(255,255,255,.22);",
+            "--ngp-txt-1:#e8eaee;--ngp-txt-2:#b9bfc9;--ngp-txt-3:#8b93a1;",
+            "--ngp-hover:rgba(255,255,255,.08);",
+            "--ngp-accent:#a6abff;--ngp-accent-soft:rgba(166,171,255,.16);",
+            "--ngp-danger:#f07a72;--ngp-danger-soft:rgba(240,122,114,.16);",
+            "--ngp-success:#5cc99b;--ngp-success-soft:rgba(92,201,155,.16);",
+            "--ngp-warn:#e0b25e;--ngp-warn-soft:rgba(224,178,94,.16);",
+            "--ngp-shadow:0 6px 22px rgba(0,0,0,.45);}}",
+
+            /* 操作行图标按钮 */
+            ".ngp-btn{width:28px;height:28px;padding:6px;border:none;border-radius:var(--ngp-radius-sm);background:transparent;color:var(--ngp-txt-3);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease}",
+            ".ngp-btn svg{width:16px;height:16px;flex:none}",
+            ".ngp-btn:hover{background:var(--ngp-hover);color:var(--ngp-txt-2)}",
+            ".ngp-btn:active{background:var(--ngp-hover)}",
+            ".ngp-btn:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:2px}",
+            ".ngp-btn:disabled{opacity:.4;cursor:default}",
+            ".ngp-btn:disabled:hover{background:transparent;color:var(--ngp-txt-3)}",
+            ".ngp-btn--active{color:var(--ngp-danger);background:var(--ngp-danger-soft)}",
+            ".ngp-btn--active:hover{color:var(--ngp-danger);background:var(--ngp-danger-soft)}",
+            ".ngp-btn--star-on,.ngp-btn--star-on:hover{color:var(--ngp-accent)}",
+
+            /* 悬浮面板 */
+            ".ngp-float{display:flex;flex-direction:column;align-items:flex-end;gap:var(--ngp-gap-2)}",
+            ".ngp-pop{background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:var(--ngp-gap-3) var(--ngp-gap-4);display:flex;flex-direction:column;gap:var(--ngp-gap-2)}",
+            ".ngp-preview{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}",
+            ".ngp-note{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}",
+            ".ngp-note--error{color:var(--ngp-danger)}",
+            ".ngp-note--info{color:var(--ngp-txt-2)}",
+
+            /* 输入控件 */
+            ".ngp-input{width:100%;box-sizing:border-box;font:inherit;font-size:var(--ngp-fs-sm);line-height:1.5;padding:7px 8px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);background:var(--ngp-surface-1);color:var(--ngp-txt-1);resize:vertical;transition:border-color var(--ngp-t-fast) ease}",
+            ".ngp-input--area{min-height:120px}",
+            ".ngp-input:focus-visible{outline:none;border-color:var(--ngp-accent)}",
+            ".ngp-check{display:inline-flex;align-items:center;gap:6px;font-size:var(--ngp-fs-xs);color:var(--ngp-txt-2);cursor:pointer}",
+            ".ngp-check--muted{color:var(--ngp-txt-3)}",
+            ".ngp-check input{accent-color:var(--ngp-accent)}",
+
+            /* 文字按钮:ghost / outline / primary / danger / ghost-danger */
+            ".ngp-tbtn{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;background:transparent;cursor:pointer;color:var(--ngp-txt-2);padding:3px 10px;height:24px;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-xs);line-height:1;white-space:nowrap;transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease,border-color var(--ngp-t-fast) ease}",
+            ".ngp-tbtn:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}",
+            ".ngp-tbtn:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:1px}",
+            ".ngp-tbtn:disabled{opacity:.4;cursor:default}",
+            ".ngp-tbtn:disabled:hover{background:transparent;color:var(--ngp-txt-2)}",
+            ".ngp-tbtn--outline{border-color:var(--ngp-border)}",
+            ".ngp-tbtn--primary{background:var(--ngp-txt-1);border-color:var(--ngp-txt-1);color:var(--ngp-surface-1)}",
+            ".ngp-tbtn--primary:hover{background:var(--ngp-txt-1);border-color:var(--ngp-txt-1);color:var(--ngp-surface-1);opacity:.88}",
+            ".ngp-tbtn--danger{color:var(--ngp-danger);background:var(--ngp-danger-soft);border-color:var(--ngp-danger)}",
+            ".ngp-tbtn--danger:hover{color:var(--ngp-danger);background:var(--ngp-danger-soft);border-color:var(--ngp-danger)}",
+            ".ngp-tbtn--ghost-danger{color:var(--ngp-danger);border-color:transparent}",
+            ".ngp-tbtn--ghost-danger:hover{background:var(--ngp-danger-soft);border-color:var(--ngp-danger-soft)}",
+
+            /* 底部按钮组 */
+            ".ngp-foot{display:flex;justify-content:flex-end;gap:var(--ngp-gap-2)}",
+            ".ngp-foot--spaced{margin-top:var(--ngp-gap-2);border-top:1px solid var(--ngp-border);padding-top:var(--ngp-gap-2)}",
+
+            /* 快捷菜单 */
+            ".ngp-trigger{display:inline-flex;align-items:center;gap:4px;cursor:pointer;border:none;background:transparent;padding:4px 6px;color:var(--ngp-txt-3);border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-sm);transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease}",
+            ".ngp-trigger:hover{background:var(--ngp-hover);color:var(--ngp-txt-2)}",
+            ".ngp-trigger:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:1px}",
+            ".ngp-trigger__caret{font-size:10px;opacity:.7}",
+            ".ngp-menu{position:absolute;bottom:calc(100% + 6px);left:0;z-index:1000;min-width:220px;max-width:340px;max-height:320px;overflow:auto;background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:6px;display:flex;flex-direction:column;gap:2px}",
+            ".ngp-menu__body{display:flex;flex-direction:column;gap:2px}",
+            ".ngp-menu__body .ngp-foot{margin-top:6px}",
+            ".ngp-menu::-webkit-scrollbar{width:6px}",
+            ".ngp-menu::-webkit-scrollbar-thumb{background:var(--ngp-border-strong);border-radius:3px}",
+            ".ngp-menu-group{margin-top:6px;padding-top:6px;border-top:1px solid var(--ngp-border)}",
+            ".ngp-menu-group:first-child{margin-top:0;padding-top:0;border-top:none}",
+            ".ngp-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:6px 8px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-sm);transition:background var(--ngp-t-fast) ease}",
+            ".ngp-row:hover{background:var(--ngp-hover)}",
+            ".ngp-row:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:-1px}",
+            ".ngp-row:disabled{opacity:.45;cursor:default}",
+            ".ngp-row__icon{width:16px;height:16px;flex:none;color:var(--ngp-txt-3);display:inline-flex;align-items:center}",
+            ".ngp-row__label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-row__hint{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);flex:none}",
+            ".ngp-menu-empty{padding:12px 8px;font-size:var(--ngp-fs-sm);color:var(--ngp-txt-3);text-align:center}",
+            ".ngp-mood{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:1100;background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-xl);padding:8px 12px;font-size:var(--ngp-fs-sm);box-shadow:var(--ngp-shadow);white-space:nowrap}",
+
+            /* 存档面板 */
+            ".ngp-arc-panel{display:flex;flex-direction:column;gap:var(--ngp-gap-3);font-size:var(--ngp-fs-sm)}",
+            ".ngp-arc-header{display:flex;flex-direction:column;gap:var(--ngp-gap-1)}",
+            ".ngp-arc-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600}",
+            ".ngp-arc-muted{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}",
+            ".ngp-arc-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ngp-gap-2)}",
+            ".ngp-arc-list{display:flex;flex-direction:column;gap:var(--ngp-gap-2)}",
+            ".ngp-arc{border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-md);padding:10px 12px;display:flex;flex-direction:column;gap:var(--ngp-gap-2);background:transparent}",
+            ".ngp-arc--detail{background:var(--ngp-surface-2)}",
+            ".ngp-arc-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}",
+            ".ngp-arc-row--actions{gap:var(--ngp-gap-2)}",
+            ".ngp-arc-label{font-weight:600;font-size:var(--ngp-fs-sm)}",
+            ".ngp-arc-label--sub{margin-top:2px}",
+            ".ngp-arc-id{font-size:var(--ngp-fs-xs);font-family:ui-monospace,Menlo,monospace}",
+            ".ngp-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:1px 8px;border-radius:999px}",
+            ".ngp-badge--ok{color:var(--ngp-success);background:var(--ngp-success-soft)}",
+            ".ngp-badge--bad{color:var(--ngp-danger);background:var(--ngp-danger-soft)}",
+            ".ngp-warn{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--ngp-warn-soft);background:var(--ngp-warn-soft);border-radius:var(--ngp-radius-md);padding:10px 12px;color:var(--ngp-txt-2);font-size:var(--ngp-fs-sm);line-height:1.6}",
+            ".ngp-warn__icon{flex:none;width:16px;height:16px;color:var(--ngp-warn);margin-top:2px}",
+
+            /* 动效减弱 */
+            "@media (prefers-reduced-motion: reduce){",
+            ".ngp-btn,.ngp-tbtn,.ngp-row,.ngp-trigger,.ngp-input{transition:none}}"
           ].join("");
           document.head.appendChild(style);
           return () => style.remove();
-        }, "dsh-ngplus: icon styles");
+        }, "dsh-ngplus: ng+ styles");
 
         ctx.slots.inject("conversation.chat.assistant-actions", () => ctx.slots.register({
           name: "conversation.chat.assistant-actions", id: "dsh-ngplus-actions", order: 100, locale: NS, inject: (sessionId) => ({ sessionId })
