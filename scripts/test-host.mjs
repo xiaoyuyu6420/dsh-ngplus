@@ -30,7 +30,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1064,6 +1064,220 @@ defineCase(
   },
   { knownBug: "BUG-2" },
 );
+
+// ---------------------------------------------------------------------------
+// 0.2.0 存档模块 / 落盘上限 / 同装检测
+// ---------------------------------------------------------------------------
+
+async function seedArchiveFixture(env) {
+  const home = env.home;
+  await mkdir(join(home, "sessions", "--ws-a--", "session-1"), { recursive: true });
+  await writeFile(join(home, "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd"), "logdata-1");
+  await writeFile(join(home, "sessions", "--ws-a--", "session-1", "session.lock"), "lock");
+  await mkdir(join(home, "sessions", "--ws-b--", "session-2"), { recursive: true });
+  await writeFile(join(home, "sessions", "--ws-b--", "session-2", "session.v4.jsonl.zstd"), "logdata-2");
+  await writeFile(join(home, "settings.yaml"), "theme: dark\n");
+  await mkdir(join(home, "skills", "foo"), { recursive: true });
+  await writeFile(join(home, "skills", "foo", "SKILL.md"), "# foo\n");
+}
+
+defineCase("存档: 备份→列表→校验→明细→演练→单会话找回→拒绝覆盖→删除", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+
+  const status = await mock.api("status", {});
+  assert.equal(status.status, 200, await dumpApi("status", status));
+  assert.equal(status.json.value.archiveEnabled, true);
+  assert.equal(status.json.value.coinstalled.rewind, false);
+  assert.ok(status.json.value.dir.endsWith(join("storages", "dsh-ngplus")), `dir=${status.json.value.dir}`);
+
+  const created = await mock.api("archiveCreate", { label: "测试备份" });
+  assert.equal(created.status, 200, await dumpApi("archiveCreate", created));
+  const a = created.json.value;
+  assert.match(a.id, /^\d{8}-\d{6}-[a-z0-9]{4}$/, `id=${a.id}`);
+  assert.equal(a.label, "测试备份");
+  assert.equal(a.sessions, 2, `sessions=${a.sessions}`);
+  assert.equal(a.files, 4, `files=${a.files}（2 条会话日志 + settings.yaml + SKILL.md；session.lock 不算）`);
+  assert.equal(a.settings, 1);
+  assert.equal(a.skills, 1);
+  assert.deepEqual(a.pruned, []);
+
+  const list = await mock.api("archiveList", {});
+  assert.equal(list.status, 200);
+  assert.equal(list.json.value.enabled, true);
+  assert.equal(list.json.value.archives.length, 1);
+  assert.equal(list.json.value.archives[0].id, a.id);
+
+  const verify = await mock.api("archiveVerify", { id: a.id });
+  assert.equal(verify.status, 200, await dumpApi("archiveVerify", verify));
+  assert.equal(verify.json.value.ok, true);
+  assert.equal(verify.json.value.files, 4);
+  assert.deepEqual(verify.json.value.missing, []);
+  assert.deepEqual(verify.json.value.mismatched, []);
+
+  const detail = await mock.api("archiveDetail", { id: a.id });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.json.value.sessions.length, 2);
+  assert.ok(detail.json.value.sessions.some((s) => s.workspace === "--ws-a--" && s.sessionId === "session-1" && s.bytes === "logdata-1".length));
+  assert.deepEqual(detail.json.value.settings, ["settings.yaml"]);
+  assert.deepEqual(detail.json.value.skills, ["foo/SKILL.md"]);
+
+  const drill = await mock.api("archiveDrill", { id: a.id });
+  assert.equal(drill.status, 200, await dumpApi("archiveDrill", drill));
+  assert.equal(drill.json.value.ok, true);
+  assert.equal(drill.json.value.verified, 4);
+  assert.equal(drill.json.value.sessions, 2);
+
+  // 篡改归档内容：校验与演练都要如实报错
+  const archivedSettings = join(env.home, "storages", "dsh-ngplus", "archives", a.id, "files", "settings", "settings.yaml");
+  await writeFile(archivedSettings, "theme: tampered\n");
+  const badVerify = await mock.api("archiveVerify", { id: a.id });
+  assert.equal(badVerify.json.value.ok, false);
+  assert.deepEqual(badVerify.json.value.mismatched, ["settings/settings.yaml"]);
+  const badDrill = await mock.api("archiveDrill", { id: a.id });
+  assert.equal(badDrill.json.value.ok, false);
+  assert.deepEqual(badDrill.json.value.mismatched, ["settings/settings.yaml"]);
+  await writeFile(archivedSettings, "theme: dark\n");
+  assert.equal((await mock.api("archiveVerify", { id: a.id })).json.value.ok, true);
+
+  // 目标已存在：拒绝覆盖
+  const refused = await mock.api("archiveRestoreSession", { id: a.id, workspace: "--ws-a--", sessionId: "session-1" });
+  assert.equal(refused.status, 400, await dumpApi("restore refused", refused));
+  assert.match(refused.json.error.message, /已存在/);
+  await assertFileEquals(join(env.home, "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd"), "logdata-1");
+
+  // 删掉原会话后找回：只补回这一条，session.lock 不进归档所以也不会回来
+  await rm(join(env.home, "sessions", "--ws-a--", "session-1"), { recursive: true, force: true });
+  const restored = await mock.api("archiveRestoreSession", { id: a.id, workspace: "--ws-a--", sessionId: "session-1" });
+  assert.equal(restored.status, 200, await dumpApi("restore session", restored));
+  assert.equal(restored.json.value.restored, 1);
+  assert.equal(restored.json.value.bytes, "logdata-1".length);
+  await assertFileEquals(join(env.home, "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd"), "logdata-1");
+  assert.equal(existsSync(join(env.home, "sessions", "--ws-a--", "session-1", "session.lock")), false);
+
+  // 越界的 workspace / session 段直接拒绝
+  const evil = await mock.api("archiveRestoreSession", { id: a.id, workspace: "..", sessionId: "x" });
+  assert.equal(evil.status, 400);
+  const evilId = await mock.api("archiveVerify", { id: "../../etc" });
+  assert.equal(evilId.status, 400);
+
+  // 删除
+  const del = await mock.api("archiveDelete", { id: a.id });
+  assert.equal(del.status, 200);
+  assert.equal((await mock.api("archiveList", {})).json.value.archives.length, 0);
+  const delAgain = await mock.api("archiveDelete", { id: a.id });
+  assert.equal(delAgain.status, 400);
+});
+
+defineCase("存档: 关闭模块后不写新存档；重新打开后恢复，且不动 config.json 里其它键", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ archive: false, gitAutoCommit: false });
+  const { mock } = await env.start();
+
+  const status = await mock.api("status", {});
+  assert.equal(status.json.value.archiveEnabled, false);
+  const refused = await mock.api("archiveCreate", { label: "" });
+  assert.equal(refused.status, 400, await dumpApi("archiveCreate off", refused));
+  assert.match(refused.json.error.message, /已关闭/);
+
+  const on = await mock.api("setArchiveEnabled", { enabled: true });
+  assert.equal(on.status, 200, await dumpApi("setArchiveEnabled", on));
+  assert.deepEqual(on.json.value, { enabled: true });
+  const created = await mock.api("archiveCreate", { label: "" });
+  assert.equal(created.status, 200, await dumpApi("archiveCreate on", created));
+  const raw = JSON.parse(await readFile(join(env.home, "storages", "dsh-ngplus", "config.json"), "utf8"));
+  assert.equal(raw.archive, true);
+  assert.equal(raw.gitAutoCommit, false, "改写 archive 开关时不能丢掉 config.json 的其它键");
+  const bad = await mock.api("setArchiveEnabled", {});
+  assert.equal(bad.status, 400);
+});
+
+defineCase("存档: 保留份数 maxArchives=2 时最旧的存档被清理，并在返回值里报告 pruned", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ maxArchives: 2 });
+  const { mock } = await env.start();
+
+  const first = await mock.api("archiveCreate", { label: "A" });
+  await sleep(5);
+  const second = await mock.api("archiveCreate", { label: "B" });
+  await sleep(5);
+  const third = await mock.api("archiveCreate", { label: "C" });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(third.status, 200);
+  assert.deepEqual(third.json.value.pruned, [first.json.value.id]);
+
+  const list = await mock.api("archiveList", {});
+  const ids = list.json.value.archives.map((x) => x.id).sort();
+  assert.deepEqual(ids, [second.json.value.id, third.json.value.id].sort());
+  assert.equal(existsSync(join(env.home, "storages", "dsh-ngplus", "archives", first.json.value.id)), false);
+});
+
+defineCase("落盘上限: 检查点会话目录超出 maxCheckpointSessions 时清最旧的，当前会话不动", async (env) => {
+  const ws = await env.ws();
+  await writeFile(join(ws, "a.txt"), "A1");
+  await env.writeConfig({ maxCheckpointSessions: 2, gitAutoCommit: false });
+  const storage = join(env.home, "storages", "dsh-ngplus");
+  await mkdir(join(storage, "session-old-1"), { recursive: true });
+  await writeFile(join(storage, "session-old-1", "baseline.json"), "{}");
+  await mkdir(join(storage, "session-old-2"), { recursive: true });
+  await writeFile(join(storage, "session-old-2", "baseline.json"), "{}");
+  const old = new Date(Date.now() - 3600_000);
+  const mid = new Date(Date.now() - 1800_000);
+  await utimes(join(storage, "session-old-1"), old, old);
+  await utimes(join(storage, "session-old-2"), mid, mid);
+
+  const session = mkSession({ id: "s-new", cwd: ws });
+  const { mock } = await env.start({ sessions: [session] });
+  mock.emit(session, turnStart(0, 1));
+  await waitFor(() => existsSync(join(storage, "s-new")), "新会话检查点目录建立");
+  await waitFor(() => !existsSync(join(storage, "session-old-1")), "最旧的检查点目录被清理");
+  assert.equal(existsSync(join(storage, "session-old-2")), true, "较新的旧目录应保留");
+  assert.equal(existsSync(join(storage, "s-new")), true, "当前会话目录不能删");
+  assert.ok(mock.warnings().some((m) => m.includes("pruned old checkpoint store session-old-1")), `warnings=${JSON.stringify(mock.warnings())}`);
+});
+
+defineCase("同装检测: 同一 profile 同时装 dsh-rewind 与 dsh-ngplus 时二周目退让（不记检查点，status 报告）", async (env) => {
+  const ws = await env.ws();
+  await writeFile(join(ws, "a.txt"), "A1");
+  await mkdir(join(env.home, "profiles", "web"), { recursive: true });
+  await writeFile(join(env.home, "profiles", "web", "package.json"), JSON.stringify({
+    name: "dsh-profile-web",
+    dependencies: { "@xiaoyuyu6420/dsh-rewind": "0.3.9", "@xiaoyuyu6420/dsh-ngplus": "0.2.0" },
+    dsh: { profile: { bundles: ["@xiaoyuyu6420/dsh-rewind", "@xiaoyuyu6420/dsh-ngplus"] } },
+  }));
+  const session = mkSession({ id: "s-co", cwd: ws });
+  const { mock } = await env.start({ sessions: [session] });
+  mock.emit(session, turnStart(0, 1));
+  mock.emit(session, turnEnd(1, 1));
+
+  const status = await mock.api("status", {});
+  assert.equal(status.status, 200);
+  assert.deepEqual(status.json.value.coinstalled, { rewind: true, profile: "web" });
+  const cps = await mock.api("checkpoints", { sessionId: "s-co" });
+  assert.equal(cps.json.value.tracking, false, `同装时不应跟踪检查点；实际=${JSON.stringify(cps.json.value)}`);
+  await sleep(100);
+  assert.equal(existsSync(join(env.home, "storages", "dsh-ngplus", "s-co")), false, "同装时不应创建检查点目录");
+});
+
+defineCase("同装检测: profile 里只有二周目时照常跟踪（不误伤）", async (env) => {
+  const ws = await env.ws();
+  await writeFile(join(ws, "a.txt"), "A1");
+  await mkdir(join(env.home, "profiles", "web"), { recursive: true });
+  await writeFile(join(env.home, "profiles", "web", "package.json"), JSON.stringify({
+    name: "dsh-profile-web",
+    dependencies: { "@xiaoyuyu6420/dsh-ngplus": "0.2.0" },
+    dsh: { profile: { bundles: ["@xiaoyuyu6420/dsh-ngplus"] } },
+  }));
+  const session = mkSession({ id: "s-solo", cwd: ws });
+  const { mock } = await env.start({ sessions: [session] });
+  const status = await mock.api("status", {});
+  assert.deepEqual(status.json.value.coinstalled, { rewind: false });
+  mock.emit(session, turnStart(0, 1));
+  await waitFor(() => existsSync(join(env.home, "storages", "dsh-ngplus", "s-solo", "baseline.json")), "baseline 建立");
+  const cps = await mock.api("checkpoints", { sessionId: "s-solo" });
+  assert.equal(cps.json.value.tracking, true);
+});
 
 // ---------------------------------------------------------------------------
 process.exitCode = await main();

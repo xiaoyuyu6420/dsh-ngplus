@@ -2,7 +2,7 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-当前版本 0.1.0 收进了第一个模块：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9，已在 DSH 0.3.0-rc.5 和 0.4.0-rc.2 上完整验证）。备份/换机模块在路线图上，见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+当前版本 0.2.0 有两个模块：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9），以及**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话）。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
 
 [English](README.en.md)
 
@@ -26,6 +26,21 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 可选的 git 自动提交：每轮开始前 commit 一次，只在会话工作区就是仓库根目录、且不在 merge/rebase 中时执行。默认开，配置在 `~/.dsh/storages/dsh-ngplus/config.json`。
 
+## 存档（0.2.0 新增）
+
+设置 → 插件 → 二周目，详情页里有一块「存档」面板：
+
+- **立即备份**：把会话（`$DSH_HOME/sessions/**`）、设置（`settings.yaml` / `settings.json`）、技能（`$DSH_HOME/skills/**`）复制进 `~/.dsh/storages/dsh-ngplus/archives/<编号>/`，每个文件记一份 SHA-256 清单。`session.lock` 和符号链接不收。
+- **校验**：逐文件重算哈希，报「缺失 N 个 / 内容不一致 M 个」。
+- **演练**：把整份存档解到临时目录、逐份复核后清理，验证「真的能恢复」。
+- **会话**：列出这份存档里的会话，点「找回」把其中**一条**补回 `$DSH_HOME/sessions/`。目标已存在就拒绝，不覆盖；归档文件写入前先验哈希。
+- **删除**：二次确认后删除整份存档。
+- **模块开关**：关掉后不写新存档（`archiveCreate` / `archiveDrill` / `archiveRestoreSession` 都拒绝），已有的存档仍可查看、校验、删除。开关和上限写在 `config.json`（`archive`、`maxArchives` 默认 20、`maxCheckpointSessions` 默认 200、`maxCheckpointBytes` 默认 512 MiB）。
+
+存档不打包 tar/zip，就是「目录 + `manifest.json`」，零依赖，坏了也看得出坏在哪。`package.json` 按 `dsh.dataDirs` 协议（v2）声明了 `storages/dsh-ngplus`，dsh-backup 这类兼容工具可以自动发现并纳入备份。
+
+0.2.0 只做这四件事（备份 / 浏览校验 / 单会话找回 / 演练）；换机向导（导出导入 ZIP）、离线救援、定时备份、加密留在 0.2.x 及以后。要完整的换机迁移，现在仍推荐 [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup)。
+
 ## 安装
 
 适配 DSH 0.3.x 和 0.4.0-rc.x（两个宿主都做过完整真机测试，契约复核记录在 [docs/](docs/) 里：[0.2.1-rc.2 → rc.5](docs/compat-rc5.md)、[0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md)、[0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md)、[0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md)）。
@@ -35,12 +50,14 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.1.0/dsh-ngplus-0.1.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.2.0/dsh-ngplus-0.2.0.tgz
 ```
 
 桌面端：设置 → 插件 → 添加插件，填仓库地址或 tarball 本地路径，装完完全退出再打开。
 
 **不要和 dsh-rewind 同时装**：两者的回退按钮和快捷菜单会重复出现。二选一；二周目是它的超集方向，数据目录各自独立（`~/.dsh/storages/dsh-ngplus/`），卸载互不影响。
+
+真的同装也不会满屏两个按钮：二周目会读同一个 profile 的 `package.json`，发现 `dsh-rewind` 和自己同时在列表里就自动退让——不记检查点、不自动提交，助手操作行和快捷菜单都不渲染，只在二周目的设置面板里提示「二选一」。想换过来：在插件管理里停用或卸载 dsh-rewind，重启即可。
 
 ## 和旧插件的关系
 
@@ -50,25 +67,28 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 
 ## 和其它回退插件的区别
 
-分叉加文件还原的组合不是二周目独有：`PerryLink/dsh-checkpoint-rewind` 和 `Anionex/dsh-turn-rewind` 也分叉会话并还原文件，而且功能更多（设置页、逐文件勾选、diff、每次工具调用前快照）。二周目的回退模块和它们相比：检查点按轮存而不是按工具调用存；没有设置页，就一个确认条；零依赖；多一个可选的每轮前 git 自动提交；附带快捷菜单。如果你需要逐文件挑选恢复或看 diff，选那两个更合适。二周目的差异在合集方向：回退 + 备份 + 换机在一个插件里，这条路上目前还没有人。
+分叉加文件还原的组合不是二周目独有：`PerryLink/dsh-checkpoint-rewind` 和 `Anionex/dsh-turn-rewind` 也分叉会话并还原文件，而且功能更多（设置页、逐文件勾选、diff、每次工具调用前快照）。二周目的回退模块和它们相比：检查点按轮存而不是按工具调用存；回退只有一个确认条，设置页里只有存档面板；零依赖；多一个可选的每轮前 git 自动提交；附带快捷菜单和存档。如果你需要逐文件挑选恢复或看 diff，选那两个更合适。二周目的差异在合集方向：回退 + 备份 + 换机在一个插件里，这条路上目前还没有人。
 
 ## 已知限制
 
 - 检查点只记会话工作区内的文件；`.gitignore` 排除的路径不快照。
 - 单文件超过 8 MiB 或总量超过预算时跳过并如实报告，不会假装快照完整。
-- 输入历史和收藏存在浏览器本地、按会话隔离；回退/分叉后轮次号会变，旧收藏可能指向不同轮次。
+- 输入历史和收藏存在浏览器本地、按会话隔离（历史上限 50 条、收藏上限 200 条/会话）；回退/分叉后轮次号会变，旧收藏可能指向不同轮次。
+- 存档 MVP 只做整库备份与单会话找回：不能只恢复设置或技能，不能整库回滚（会覆盖现有数据，所以没做）；不能从 dsh-backup 的归档导入（0.2.x 再说）。
+- 存档里的会话列表只有会话编号、工作区、大小和时间，不解析会话正文（不引入 zstd 依赖）。
+- 同装退让只看同一个 profile 的 `package.json`；跨 profile 各装一个互不影响。
 - 压缩（compaction）之后的轮次边界以宿主日志为准。
 
 ## 测试
 
-0.1.0 在两个宿主上重跑全部离线门禁与真机 e2e：
+0.2.0 在两个宿主上重跑全部离线门禁与真机 e2e：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2 |
 |---|---|---|
-| host 单测 | 20/20 | 20/20 |
+| host 单测 | 26/26 | 26/26 |
 | client 静态守卫 | PASS | PASS |
-| 运行时契约 | 18/18 | 18/18 |
-| host e2e（隔离 profile 真装真启） | 14/14 | 14/14 |
+| 运行时契约 | 19/19 | 19/19 |
+| host e2e（隔离 profile 真装真启） | 20/20 | 20/20 |
 | 真实轮次 e2e（假模型跑两轮） | 22/22 | 22/22 |
 
 跑法见 [docs/RELEASE.md](docs/RELEASE.md)。

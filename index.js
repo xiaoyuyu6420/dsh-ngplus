@@ -4,16 +4,26 @@
 // `webserver/authorize` waterfall before the handler and passes the admitted
 // Peer as the handler's third argument); the old `connection.requestRejection`
 // fence is gone. Session event reads prefer the async `readEvents()`.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 
 const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
+
+// 0.2.0 存档模块（MVP）：把会话、设置、技能复制进本地存档目录，可浏览、校验、
+// 单会话找回、隔离演练。零依赖：不打包 tar/zip，存档就是一个带 manifest 的目录。
+const SELF_NAME = "@xiaoyuyu6420/dsh-ngplus";
+const REWIND_NAME = "@xiaoyuyu6420/dsh-rewind";
+const ARCHIVE_SCHEMA = 1;
+const ARCHIVE_ID_RE = /^\d{8}-\d{6}-[a-z0-9]{4}$/;
+const DEFAULT_MAX_ARCHIVES = 20;
+const DEFAULT_MAX_CHECKPOINT_SESSIONS = 200;
+const DEFAULT_MAX_CHECKPOINT_BYTES = 512 * 1024 * 1024;
 
 const DEFAULT_IGNORE_NAMES = [
   ".git", ".dsh", "node_modules", ".pnpm-store", ".venv", "venv", "__pycache__",
@@ -355,6 +365,289 @@ class CheckpointStore {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Archive module (0.2.0): local snapshots of sessions / settings / skills.
+// Layout: <storageRoot>/archives/<id>/{manifest.json,files/...}
+// ---------------------------------------------------------------------------
+
+function archiveIdIsValid(id) {
+  return typeof id === "string" && ARCHIVE_ID_RE.test(id);
+}
+
+/** Portable relative path only (no absolute paths, no traversal, no backslashes). */
+function isSafeArchiveEntryPath(rel) {
+  if (typeof rel !== "string" || rel === "" || rel.startsWith("/") || rel.includes("\\") || rel.includes("\0")) return false;
+  return rel.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+function makeArchiveId(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${stamp}-${randomBytes(2).toString("hex")}`;
+}
+
+/** List regular files under `rootAbs` as archive-relative `prefix/...` entries. Symlinks and session.lock are skipped. */
+async function collectArchiveSources(rootAbs, prefix) {
+  const out = [];
+  const walk = async (dir, relDir) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(dir, entry.name);
+      const rel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) { await walk(abs, rel); continue; }
+      if (!entry.isFile() || entry.name === "session.lock") continue;
+      let info;
+      try { info = await stat(abs); } catch { continue; }
+      out.push({ path: `${prefix}/${rel}`, abs, size: info.size, mtimeMs: info.mtimeMs });
+    }
+  };
+  await walk(rootAbs, "");
+  return out;
+}
+
+function archiveSessionsOf(manifest) {
+  const rows = new Map();
+  for (const entry of manifest.entries) {
+    const match = /^sessions\/([^/]+)\/([^/]+)\/(.+)$/.exec(entry.path);
+    if (match === null) continue;
+    const key = `${match[1]}/${match[2]}`;
+    const row = rows.get(key) ?? { workspace: match[1], sessionId: match[2], files: 0, bytes: 0, mtimeMs: 0 };
+    row.files += 1;
+    row.bytes += entry.size;
+    row.mtimeMs = Math.max(row.mtimeMs, entry.mtimeMs ?? 0);
+    rows.set(key, row);
+  }
+  return [...rows.values()];
+}
+
+function archiveSummary(manifest) {
+  const sessions = archiveSessionsOf(manifest);
+  let bytes = 0;
+  let settings = 0;
+  let skills = 0;
+  for (const entry of manifest.entries) {
+    bytes += entry.size;
+    if (entry.path.startsWith("settings/")) settings += 1;
+    else if (entry.path.startsWith("skills/")) skills += 1;
+  }
+  return {
+    id: manifest.id,
+    label: manifest.label ?? "",
+    createdAt: manifest.createdAt,
+    sessions: sessions.length,
+    settings,
+    skills,
+    files: manifest.entries.length,
+    bytes
+  };
+}
+
+async function readManifest(id) {
+  if (!archiveIdIsValid(id)) throw new BadRequestError("无效的存档编号");
+  let manifest;
+  try { manifest = JSON.parse(await readFile(join(archiveDirOf(id), "manifest.json"), "utf8")); } catch { throw new BadRequestError("找不到这条存档"); }
+  if (manifest === null || typeof manifest !== "object" || manifest.schema !== ARCHIVE_SCHEMA || manifest.id !== id || !Array.isArray(manifest.entries)) {
+    throw new BadRequestError("存档清单损坏或版本不认识");
+  }
+  return manifest;
+}
+
+function archiveDirOf(id) { return join(archivesRoot(), id); }
+function archivesRoot() { return join(storageRoot(), "archives"); }
+
+async function listArchiveManifests() {
+  let dirs;
+  try { dirs = await readdir(archivesRoot(), { withFileTypes: true }); } catch { return []; }
+  const out = [];
+  for (const d of dirs) {
+    if (!d.isDirectory() || !archiveIdIsValid(d.name)) continue;
+    try { out.push(await readManifest(d.name)); } catch {}
+  }
+  out.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  return out;
+}
+
+/** Copy sessions, settings and skills into a fresh archive directory; prune archives beyond the retention cap. */
+async function createArchive(label, maxArchives) {
+  const home = dshHome();
+  const sources = [];
+  sources.push(...await collectArchiveSources(join(home, "sessions"), "sessions"));
+  for (const fileName of ["settings.yaml", "settings.json"]) {
+    try {
+      const abs = join(home, fileName);
+      const info = await stat(abs);
+      if (info.isFile()) sources.push({ path: `settings/${fileName}`, abs, size: info.size, mtimeMs: info.mtimeMs });
+    } catch {}
+  }
+  sources.push(...await collectArchiveSources(join(home, "skills"), "skills"));
+
+  await mkdir(archivesRoot(), { recursive: true });
+  let id = makeArchiveId();
+  for (let attempt = 0; attempt < 20 && await pathExists(archiveDirOf(id)); attempt += 1) id = makeArchiveId();
+  if (await pathExists(archiveDirOf(id))) throw new Error("无法分配存档编号");
+  const filesDir = join(archiveDirOf(id), "files");
+  await mkdir(filesDir, { recursive: true });
+  const entries = [];
+  try {
+    for (const source of sources) {
+      const dest = join(filesDir, ...source.path.split("/"));
+      await mkdir(dirname(dest), { recursive: true });
+      await copyFile(source.abs, dest);
+      const info = await stat(dest);
+      entries.push({ path: source.path, size: info.size, sha256: await hashFile(dest), mtimeMs: source.mtimeMs });
+    }
+    const manifest = {
+      schema: ARCHIVE_SCHEMA,
+      id,
+      label: typeof label === "string" && label.trim() !== "" ? label.trim().slice(0, 60) : "手动备份",
+      createdAt: Date.now(),
+      entries
+    };
+    await writeAtomic(join(archiveDirOf(id), "manifest.json"), JSON.stringify(manifest));
+    const pruned = [];
+    const all = await listArchiveManifests();
+    for (const old of all.slice(Math.max(1, maxArchives))) {
+      try { await rm(archiveDirOf(old.id), { recursive: true, force: true }); pruned.push(old.id); } catch {}
+    }
+    return { ...archiveSummary(manifest), pruned };
+  } catch (error) {
+    // 半成品存档不留在列表里
+    try { await rm(archiveDirOf(id), { recursive: true, force: true }); } catch {}
+    throw error;
+  }
+}
+
+async function verifyArchive(id) {
+  const manifest = await readManifest(id);
+  const missing = [];
+  const mismatched = [];
+  let bytes = 0;
+  for (const entry of manifest.entries) {
+    if (!isSafeArchiveEntryPath(entry.path)) { mismatched.push(entry.path); continue; }
+    const abs = join(archiveDirOf(id), "files", ...entry.path.split("/"));
+    let info;
+    try { info = await stat(abs); } catch { missing.push(entry.path); continue; }
+    bytes += info.size;
+    if (info.size !== entry.size) { mismatched.push(entry.path); continue; }
+    let sha;
+    try { sha = await hashFile(abs); } catch { missing.push(entry.path); continue; }
+    if (sha !== entry.sha256) mismatched.push(entry.path);
+  }
+  return { ok: missing.length === 0 && mismatched.length === 0, id, files: manifest.entries.length, bytes, missing, mismatched };
+}
+
+async function detailArchive(id) {
+  const manifest = await readManifest(id);
+  return {
+    ...archiveSummary(manifest),
+    sessions: archiveSessionsOf(manifest).sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0)),
+    settings: manifest.entries.filter((e) => e.path.startsWith("settings/")).map((e) => e.path.slice("settings/".length)),
+    skills: manifest.entries.filter((e) => e.path.startsWith("skills/")).map((e) => e.path.slice("skills/".length))
+  };
+}
+
+/** Put one archived session back under <DSH_HOME>/sessions/<workspace>/<sessionId>/. Never overwrites an existing session. */
+async function restoreArchiveSession(id, workspace, sessionId) {
+  if (!isSafeStorageSegment(workspace) || !isSafeStorageSegment(sessionId)) throw new BadRequestError("无效的工作区或会话编号");
+  const manifest = await readManifest(id);
+  const prefix = `sessions/${workspace}/${sessionId}/`;
+  const entries = manifest.entries.filter((e) => e.path.startsWith(prefix));
+  if (entries.length === 0) throw new BadRequestError("存档里没有这条会话");
+  const targetRoot = join(dshHome(), "sessions", workspace, sessionId);
+  if (await pathExists(targetRoot)) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
+  let restored = 0;
+  let bytes = 0;
+  try {
+    for (const entry of entries) {
+      const rest = entry.path.slice(prefix.length);
+      if (rest === "" || !isSafeArchiveEntryPath(rest) || rest === "session.lock") continue;
+      const src = join(archiveDirOf(id), "files", ...entry.path.split("/"));
+      const buffer = await readFile(src);
+      const sha = createHash("sha256").update(buffer).digest("hex");
+      if (sha !== entry.sha256) throw new BadRequestError(`归档文件校验失败，已中止：${entry.path}`);
+      const dest = join(targetRoot, ...rest.split("/"));
+      await mkdir(dirname(dest), { recursive: true });
+      await writeFile(dest, buffer);
+      restored += 1;
+      bytes += buffer.length;
+    }
+  } catch (error) {
+    try { await rm(targetRoot, { recursive: true, force: true }); } catch {}
+    throw error;
+  }
+  return { ok: true, id, workspace, sessionId, restored, bytes };
+}
+
+/** Isolated drill: extract the whole archive to a temp dir, re-hash every file, then remove the temp dir. */
+async function drillArchive(id) {
+  const manifest = await readManifest(id);
+  const work = await mkdtemp(join(tmpdir(), "dsh-ngplus-drill-"));
+  const mismatched = [];
+  let verified = 0;
+  let bytes = 0;
+  try {
+    for (const entry of manifest.entries) {
+      if (!isSafeArchiveEntryPath(entry.path)) { mismatched.push(entry.path); continue; }
+      const src = join(archiveDirOf(id), "files", ...entry.path.split("/"));
+      const dest = join(work, ...entry.path.split("/"));
+      try {
+        await mkdir(dirname(dest), { recursive: true });
+        await copyFile(src, dest);
+      } catch { mismatched.push(entry.path); continue; }
+      let info;
+      try { info = await stat(dest); } catch { mismatched.push(entry.path); continue; }
+      let sha;
+      try { sha = await hashFile(dest); } catch { mismatched.push(entry.path); continue; }
+      if (info.size !== entry.size || sha !== entry.sha256) { mismatched.push(entry.path); continue; }
+      verified += 1;
+      bytes += info.size;
+    }
+  } finally {
+    try { await rm(work, { recursive: true, force: true }); } catch {}
+  }
+  return { ok: mismatched.length === 0, id, files: manifest.entries.length, verified, bytes, sessions: archiveSessionsOf(manifest).length, mismatched };
+}
+
+async function deleteArchive(id) {
+  await readManifest(id);
+  await rm(archiveDirOf(id), { recursive: true, force: true });
+  return { ok: true, id };
+}
+
+async function dirBytes(dir) {
+  let total = 0;
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); } catch { return 0; }
+  for (const entry of entries) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) total += await dirBytes(abs);
+    else if (entry.isFile()) { try { total += (await stat(abs)).size; } catch {} }
+  }
+  return total;
+}
+
+/**
+ * Which profile (if any) has both dsh-rewind and dsh-ngplus installed. Same-profile
+ * co-install would mount two identical rollback buttons; the newer plugin backs off.
+ */
+async function coinstallInfo() {
+  let profiles;
+  try { profiles = await readdir(join(dshHome(), "profiles"), { withFileTypes: true }); } catch { return { rewind: false }; }
+  for (const profile of profiles) {
+    if (!profile.isDirectory()) continue;
+    let pkg;
+    try { pkg = JSON.parse(await readFile(join(dshHome(), "profiles", profile.name, "package.json"), "utf8")); } catch { continue; }
+    const bundles = Array.isArray(pkg?.dsh?.profile?.bundles) ? pkg.dsh.profile.bundles : [];
+    const deps = pkg?.dependencies !== null && typeof pkg?.dependencies === "object" ? pkg.dependencies : {};
+    const has = (name) => bundles.includes(name) || Object.hasOwn(deps, name);
+    if (has(REWIND_NAME) && has(SELF_NAME)) return { rewind: true, profile: profile.name };
+  }
+  return { rewind: false };
+}
+
+
 function dshHome() {
   const env = process.env.DSH_HOME;
   if (env !== undefined && env.trim() !== "") return resolve(env);
@@ -376,7 +669,11 @@ async function loadConfig() {
       ...(typeof parsed.maxTotalBlobBytes === "number" ? { maxTotalBlobBytes: parsed.maxTotalBlobBytes } : {}),
       ...(typeof parsed.enableGitignore === "boolean" ? { enableGitignore: parsed.enableGitignore } : {}),
       ...(typeof parsed.gitAutoCommit === "boolean" ? { gitAutoCommit: parsed.gitAutoCommit } : {}),
-      ...(typeof parsed.gitCommitPrefix === "string" ? { gitCommitPrefix: parsed.gitCommitPrefix } : {})
+      ...(typeof parsed.gitCommitPrefix === "string" ? { gitCommitPrefix: parsed.gitCommitPrefix } : {}),
+      ...(typeof parsed.archive === "boolean" ? { archive: parsed.archive } : {}),
+      ...(typeof parsed.maxArchives === "number" ? { maxArchives: parsed.maxArchives } : {}),
+      ...(typeof parsed.maxCheckpointSessions === "number" ? { maxCheckpointSessions: parsed.maxCheckpointSessions } : {}),
+      ...(typeof parsed.maxCheckpointBytes === "number" ? { maxCheckpointBytes: parsed.maxCheckpointBytes } : {})
     };
   } catch { return { enabled: true }; }
 }
@@ -448,6 +745,50 @@ function apply(ctx) {
   const chains = new Map();
   let configPromise = null;
   const config = () => { configPromise ??= loadConfig(); return configPromise; };
+  // 同装检测在 apply 时异步做完；在结果出来之前按「未同装」处理。
+  const coinstallReady = coinstallInfo().catch(() => ({ rewind: false }));
+  const patchConfig = async (patch) => {
+    let raw = {};
+    try { raw = JSON.parse(await readFile(join(storageRoot(), "config.json"), "utf8")); } catch {}
+    const merged = { ...(raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {}), ...patch };
+    await mkdir(storageRoot(), { recursive: true });
+    await writeAtomic(join(storageRoot(), "config.json"), JSON.stringify(merged, null, 2));
+    configPromise = loadConfig();
+    return await configPromise;
+  };
+  // 落盘上限：进程里第一次开新会话检查点前，把最旧的会话检查点目录清到上限以内（当前会话不动）。
+  let prunedOnce = false;
+  async function pruneCheckpointStores(currentSessionId) {
+    if (prunedOnce) return [];
+    prunedOnce = true;
+    const cfg = await config();
+    const maxSessions = Number.isInteger(cfg.maxCheckpointSessions) && cfg.maxCheckpointSessions > 0 ? cfg.maxCheckpointSessions : DEFAULT_MAX_CHECKPOINT_SESSIONS;
+    const maxBytes = typeof cfg.maxCheckpointBytes === "number" && cfg.maxCheckpointBytes > 0 ? cfg.maxCheckpointBytes : DEFAULT_MAX_CHECKPOINT_BYTES;
+    let names;
+    try { names = await readdir(storageRoot(), { withFileTypes: true }); } catch { return []; }
+    const rows = [];
+    for (const entry of names) {
+      if (!entry.isDirectory() || entry.name === "archives") continue;
+      const abs = join(storageRoot(), entry.name);
+      let mtimeMs = 0;
+      try { mtimeMs = (await stat(abs)).mtimeMs; } catch {}
+      rows.push({ id: entry.name, abs, mtimeMs, bytes: await dirBytes(abs) });
+    }
+    let totalBytes = rows.reduce((sum, row) => sum + row.bytes, 0);
+    rows.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    const pruned = [];
+    for (const row of rows) {
+      if (rows.length - pruned.length <= maxSessions && totalBytes <= maxBytes) break;
+      if (row.id === currentSessionId) continue;
+      try {
+        await rm(row.abs, { recursive: true, force: true });
+        pruned.push(row.id);
+        totalBytes -= row.bytes;
+        ctx.logger?.warn?.(`[dsh-ngplus] pruned old checkpoint store ${row.id} (limits: ${maxSessions} sessions / ${maxBytes} bytes)`);
+      } catch {}
+    }
+    return pruned;
+  }
   const warnedOnce = new Set();
   const warnOnce = (key, message) => {
     if (warnedOnce.has(key)) return;
@@ -507,10 +848,13 @@ function apply(ctx) {
     // (for example the OS home directory): either would put ~/.dsh/** into the
     // snapshot, including credentials and session logs.
     if (isSameOrInside(root, home) || isSameOrInside(home, root)) return undefined;
-    const { enabled, ...options } = await config();
+    // 同一个 profile 里同时装了 dsh-rewind：二周目退让，不重复记录检查点、不重复挂按钮。
+    if ((await coinstallReady).rewind) return undefined;
+    const { enabled, archive: _archive, maxArchives: _maxArchives, maxCheckpointSessions: _maxCheckpointSessions, maxCheckpointBytes: _maxCheckpointBytes, ...options } = await config();
     if (enabled === false) return undefined;
     const dir = join(storageRoot(), sessionId);
     await mkdir(dir, { recursive: true });
+    await pruneCheckpointStores(sessionId);
     const store = new CheckpointStore(dir, root, { ...options, excludeRoots: [home], logger: ctx.logger });
     stores.set(sessionId, store);
     return store;
@@ -537,6 +881,7 @@ function apply(ctx) {
   }, "dsh-ngplus: session checkpoint feed");
 
   async function autoCommitFor(sessionId, turn) {
+    if ((await coinstallReady).rewind) return;
     const cfg = await config();
     if (cfg.gitAutoCommit === false) return;
     const rootOfSession = await workspaceRootOf(sessionId);
@@ -670,6 +1015,67 @@ function apply(ctx) {
       }
       const events = await eventsOf(sessionId);
       return enqueue(sessionId, async () => store.restore(events, { atSeq, baseline, dryRun }));
+    },
+    // ---- 0.2.0 存档 ----
+    async status() {
+      const cfg = await config();
+      const coinstalled = await coinstallReady;
+      const manifests = await listArchiveManifests();
+      let checkpointSessions = 0;
+      let checkpointBytes = 0;
+      try {
+        for (const entry of await readdir(storageRoot(), { withFileTypes: true })) {
+          if (!entry.isDirectory() || entry.name === "archives") continue;
+          checkpointSessions += 1;
+          checkpointBytes += await dirBytes(join(storageRoot(), entry.name));
+        }
+      } catch {}
+      return {
+        archiveEnabled: cfg.archive !== false,
+        coinstalled,
+        dir: storageRoot(),
+        archives: manifests.length,
+        archiveBytes: manifests.reduce((sum, m) => sum + archiveSummary(m).bytes, 0),
+        checkpointSessions,
+        checkpointBytes
+      };
+    },
+    async archiveList() {
+      const cfg = await config();
+      const manifests = await listArchiveManifests();
+      return { enabled: cfg.archive !== false, dir: archivesRoot(), archives: manifests.map(archiveSummary) };
+    },
+    async archiveCreate(payload) {
+      const cfg = await config();
+      if (cfg.archive === false) throw new BadRequestError("存档模块已关闭（可在二周目设置里打开）");
+      const label = typeof payload?.label === "string" ? payload.label : undefined;
+      const maxArchives = Number.isInteger(cfg.maxArchives) && cfg.maxArchives > 0 ? cfg.maxArchives : DEFAULT_MAX_ARCHIVES;
+      return await createArchive(label, maxArchives);
+    },
+    async archiveVerify(payload) {
+      return await verifyArchive(requireString(payload, "id"));
+    },
+    async archiveDetail(payload) {
+      return await detailArchive(requireString(payload, "id"));
+    },
+    async archiveRestoreSession(payload) {
+      const cfg = await config();
+      if (cfg.archive === false) throw new BadRequestError("存档模块已关闭（可在二周目设置里打开）");
+      return await restoreArchiveSession(requireString(payload, "id"), requireString(payload, "workspace"), requireString(payload, "sessionId"));
+    },
+    async archiveDrill(payload) {
+      const cfg = await config();
+      if (cfg.archive === false) throw new BadRequestError("存档模块已关闭（可在二周目设置里打开）");
+      return await drillArchive(requireString(payload, "id"));
+    },
+    async archiveDelete(payload) {
+      return await deleteArchive(requireString(payload, "id"));
+    },
+    async setArchiveEnabled(payload) {
+      const enabled = optionalBoolean(payload, "enabled");
+      if (enabled === undefined) throw new BadRequestError('缺少布尔字段 "enabled"');
+      await patchConfig({ archive: enabled });
+      return { enabled };
     }
   };
 

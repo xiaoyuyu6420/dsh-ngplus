@@ -81,7 +81,42 @@ window.__ModuleLoader__.load({
       "mood.cheer3": "稳稳的，挺好 🌿",
       "mood.cheer4": "想换个方向？点 ↶ 就能回退",
       "mood.rest1": "已经忙了一阵，起来走走 🧋",
-      "mood.rest2": "喝口水，看看远处 🌿"
+      "mood.rest2": "喝口水，看看远处 🌿",
+      arcSummary: "会话时间机器：回退 · 存档 · 快捷菜单",
+      arcTitle: "存档",
+      arcHint: "把会话、设置和技能存一份在本地；可以校验、演练、只找回其中一条会话。",
+      arcDir: "数据目录",
+      arcStats: "存档 {archives} 份（{size}）；检查点 {sessions} 个会话（{cpSize}）",
+      arcEnable: "启用存档模块（关闭后不写入新存档）",
+      arcBackup: "立即备份",
+      arcRefresh: "刷新",
+      arcBusy: "处理中…",
+      arcEmpty: "还没有存档。点「立即备份」把会话、设置和技能存一份。",
+      arcCreated: "已备份：{sessions} 个会话，{files} 个文件，{size}",
+      arcCreatedPruned: "已备份：{sessions} 个会话，{files} 个文件，{size}；并按保留份数清理了 {pruned} 份旧存档",
+      arcVerify: "校验",
+      arcDrill: "演练",
+      arcSessionsBtn: "会话",
+      arcDelete: "删除",
+      arcConfirmDelete: "确认删除？",
+      arcCancel: "取消",
+      arcVerifyOk: "校验通过：{files} 个文件都在，内容一致",
+      arcVerifyBad: "校验失败：缺失 {missing} 个，内容不一致 {mismatched} 个",
+      arcDrillOk: "演练通过：{sessions} 个会话、{files} 个文件解到临时目录逐份校验后已清理",
+      arcDrillBad: "演练失败：{count} 个文件没通过校验",
+      arcRestore: "找回",
+      arcConfirmRestore: "确认找回？",
+      arcRestoreOk: "已找回这条会话（{files} 个文件）。重开会话列表就能看到它。",
+      arcDetailTitle: "存档内容",
+      arcDetailSessions: "会话（{count}）",
+      arcDetailSettings: "设置：{list}",
+      arcDetailSettingsNone: "设置：无",
+      arcDetailSkills: "技能：{count} 个文件",
+      arcDetailNone: "这份存档里没有会话",
+      arcDetailClose: "收起",
+      arcErrorPrefix: "操作失败：",
+      arcLoadFailed: "读不到存档状态",
+      arcCoinstall: "检测到同一个 profile 里还装着 dsh-rewind：为避免出现两套一样的回退按钮，二周目的回退和快捷菜单已暂停，也不会重复写检查点。想用二周目，请在插件管理里停用或卸载 dsh-rewind 后重启；只用 dsh-rewind 的话，卸载二周目即可。"
     };
     const EN = {
       rollback: "Roll back here",
@@ -141,7 +176,42 @@ window.__ModuleLoader__.load({
       "mood.cheer3": "Smooth 🌿",
       "mood.cheer4": "Want a do-over? Hit ↶ to rewind",
       "mood.rest1": "You've been at it a while — stretch 🧋",
-      "mood.rest2": "Water break, look away for a bit 🌿"
+      "mood.rest2": "Water break, look away for a bit 🌿",
+      arcSummary: "A time machine for sessions: rewind · archive · quick menu",
+      arcTitle: "Archive",
+      arcHint: "Keep a local copy of sessions, settings and skills; verify it, run a drill, or bring back a single session.",
+      arcDir: "Data directory",
+      arcStats: "{archives} archives ({size}); checkpoints for {sessions} sessions ({cpSize})",
+      arcEnable: "Enable the archive module (no new archives are written when off)",
+      arcBackup: "Back up now",
+      arcRefresh: "Refresh",
+      arcBusy: "Working…",
+      arcEmpty: "No archives yet. Hit “Back up now” to save sessions, settings and skills.",
+      arcCreated: "Archived: {sessions} sessions, {files} files, {size}",
+      arcCreatedPruned: "Archived: {sessions} sessions, {files} files, {size}; pruned {pruned} old archives to stay within the retention limit",
+      arcVerify: "Verify",
+      arcDrill: "Drill",
+      arcSessionsBtn: "Sessions",
+      arcDelete: "Delete",
+      arcConfirmDelete: "Confirm delete?",
+      arcCancel: "Cancel",
+      arcVerifyOk: "Verified: all {files} files are present and match",
+      arcVerifyBad: "Verification failed: {missing} missing, {mismatched} mismatched",
+      arcDrillOk: "Drill passed: {sessions} sessions / {files} files extracted to a temp dir, re-checked and cleaned up",
+      arcDrillBad: "Drill failed: {count} files did not verify",
+      arcRestore: "Restore",
+      arcConfirmRestore: "Confirm restore?",
+      arcRestoreOk: "Restored the session ({files} files). Reopen the session list to see it.",
+      arcDetailTitle: "Archive contents",
+      arcDetailSessions: "Sessions ({count})",
+      arcDetailSettings: "Settings: {list}",
+      arcDetailSettingsNone: "Settings: none",
+      arcDetailSkills: "Skills: {count} files",
+      arcDetailNone: "This archive has no sessions",
+      arcDetailClose: "Close",
+      arcErrorPrefix: "Failed: ",
+      arcLoadFailed: "Could not read the archive status",
+      arcCoinstall: "dsh-rewind is installed in the same profile: to avoid showing two identical rollback buttons, NG+ has paused its rewind and quick menu and will not record checkpoints. To use NG+, disable or uninstall dsh-rewind and restart; if you only need dsh-rewind, uninstall NG+."
     };
 
     // ---- module-level state ----
@@ -209,6 +279,40 @@ window.__ModuleLoader__.load({
         throw new Error(body?.error?.message ?? `dsh-ngplus ${method} failed (HTTP ${res.status})`);
       }
       return body.value;
+    }
+
+    // ---- 同装检测：同一个 profile 同时装了 dsh-rewind 时，二周目退让 ----
+    // host 的 status 接口会看 profile 的 package.json；拿到结果前按「未同装」渲染。
+    let rewindCoinstalled = false;
+    let capabilityLoaded = false;
+    let capabilityPromise = null;
+    const coinstallWaiters = new Set();
+    function notifyCapability() {
+      for (const fn of [...coinstallWaiters]) {
+        try { fn(); } catch {}
+      }
+    }
+    function loadCapability() {
+      if (capabilityLoaded) return capabilityPromise ?? Promise.resolve();
+      capabilityPromise ??= callApi("status", {}).then((status) => {
+        rewindCoinstalled = status?.coinstalled?.rewind === true;
+      }, () => undefined).then(() => {
+        capabilityLoaded = true;
+        notifyCapability();
+      });
+      return capabilityPromise;
+    }
+    function useRewindBlocked() {
+      const [blocked, setBlocked] = useState(rewindCoinstalled);
+      useEffect(() => {
+        let alive = true;
+        const sync = () => { if (alive) setBlocked(rewindCoinstalled); };
+        coinstallWaiters.add(sync);
+        sync();
+        void loadCapability();
+        return () => { alive = false; coinstallWaiters.delete(sync); };
+      }, []);
+      return blocked;
     }
 
     /** Cancel a running turn; never throws. */
@@ -369,9 +473,9 @@ window.__ModuleLoader__.load({
     function loadStars(sessionId) {
       const arr = readStore(starsKey(sessionId), []);
       if (!Array.isArray(arr)) return [];
-      return arr.filter((n) => Number.isInteger(n));
+      return [...new Set(arr.filter((n) => Number.isInteger(n)))].slice(-200);
     }
-    function saveStars(sessionId, arr) { writeStore(starsKey(sessionId), arr); }
+    function saveStars(sessionId, arr) { writeStore(starsKey(sessionId), arr.slice(-200)); }
     function jumpToTurn(turn) {
       safeDom(() => {
         const el = document.querySelector(`[data-chat-turn="${turn}"]`);
@@ -584,6 +688,7 @@ window.__ModuleLoader__.load({
       const floatRef = useRef(null);
       const [floatPos, setFloatPos] = useState(null);
       const useIsoLayoutEffect = React.useLayoutEffect ?? useEffect;
+      const rewindBlocked = useRewindBlocked();
       useIsoLayoutEffect(() => {
         if (!hasPopover) { setFloatPos(null); return; }
         const place = () => {
@@ -608,7 +713,7 @@ window.__ModuleLoader__.load({
         };
       }, [hasPopover, editing, confirming, busy, note, preview]);
 
-      if (info === null) return null;
+      if (rewindBlocked || info === null) return null;
       const canEdit = info.isLastQuestion === true;
 
       const show = (text, tone) => setNote({ text, tone: tone ?? "info" });
@@ -883,6 +988,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [failed, setFailed] = useState(false);
       const [restOn, setRestOn] = useState(() => restEnabled());
+      const rewindBlocked = useRewindBlocked();
 
       useEffect(() => { ensurePromptWrapped(sessionId); }, [sessionId]);
 
@@ -928,6 +1034,7 @@ window.__ModuleLoader__.load({
         onClick
       }, h("span", null, label), opts.hint === undefined ? null : h("span", { style: { opacity: 0.45, fontSize: 12 } }, opts.hint));
 
+      if (rewindBlocked) return null;
       return h("div", { ref: rootRef, style: { position: "relative", display: "inline-flex", alignItems: "center" } },
         h("button", {
           type: "button",
@@ -977,6 +1084,196 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // ---- settings panel: 存档（官方槽 plugins.bundle.config，按包名挂在插件详情页） ----
+    const SELF_NAME = "@xiaoyuyu6420/dsh-ngplus";
+    function fmtBytes(n) {
+      const v = Number(n) || 0;
+      if (v < 1024) return `${v} B`;
+      if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+      return `${(v / 1024 / 1024).toFixed(1)} MB`;
+    }
+    function fmtTime(ms) {
+      try {
+        const d = new Date(ms);
+        const p = (x) => String(x).padStart(2, "0");
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+      } catch { return ""; }
+    }
+
+    const arcBox = { border: "1px solid var(--dsw-alias-border-l1, #333)", borderRadius: 8, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 };
+    const arcBtn = { ...textButtonStyle, border: "1px solid var(--dsw-alias-border-l1, #333)", padding: "3px 10px", height: "auto", fontSize: 12 };
+    const arcMuted = { fontSize: 12, color: "var(--dsw-alias-label-tertiary, inherit)", opacity: 0.8 };
+    const arcRow = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 };
+
+    function ArchivePanel(props) {
+      const view = props?.view === "summary" ? "summary" : "page";
+      const tRef = useRef(typeof props?.t === "function" ? props.t : null);
+      if (typeof props?.t === "function") tRef.current = props.t;
+      const T = (key, params) => {
+        const fn = tRef.current;
+        if (typeof fn === "function") return fn(key, params);
+        return ZH[key] ?? key;
+      };
+      const [status, setStatus] = useState(null);
+      const [list, setList] = useState(null);
+      const [detail, setDetail] = useState(null);
+      const [busy, setBusy] = useState("");
+      const [note, setNote] = useState(null);
+      const [confirmDelete, setConfirmDelete] = useState(null);
+      const [confirmRestore, setConfirmRestore] = useState(null);
+      const mountedRef = useRef(true);
+      useEffect(() => () => { mountedRef.current = false; }, []);
+
+      const refresh = async () => {
+        const [s, l] = await Promise.all([settle(callApi("status", {})), settle(callApi("archiveList", {}))]);
+        if (!mountedRef.current) return;
+        if (s.ok) setStatus(s.value);
+        if (l.ok) setList(l.value);
+        if (!s.ok && !l.ok) setNote({ tone: "error", text: T("arcLoadFailed") });
+      };
+      useEffect(() => { void refresh(); }, []);
+
+      if (view === "summary") return h("div", { style: { fontSize: 13 } }, T("arcSummary"));
+
+      const enabled = status === null ? true : status.archiveEnabled !== false;
+      const archives = Array.isArray(list?.archives) ? list.archives : [];
+      const act = async (key, fn) => {
+        if (busy !== "") return { ok: false, skipped: true };
+        setBusy(key);
+        setNote(null);
+        const result = await runGuarded(fn);
+        if (!mountedRef.current) return { ok: false };
+        setBusy("");
+        if (!result.ok) {
+          setNote({ tone: "error", text: T("arcErrorPrefix") + result.message });
+          return result;
+        }
+        return result;
+      };
+
+      const onBackup = async () => {
+        const r = await act("backup", () => callApi("archiveCreate", { label: "" }));
+        if (r.ok) {
+          const v = r.value ?? {};
+          const pruned = Array.isArray(v.pruned) ? v.pruned.length : 0;
+          setNote({ tone: "info", text: pruned > 0
+            ? T("arcCreatedPruned", { sessions: v.sessions ?? 0, files: v.files ?? 0, size: fmtBytes(v.bytes), pruned })
+            : T("arcCreated", { sessions: v.sessions ?? 0, files: v.files ?? 0, size: fmtBytes(v.bytes) }) });
+          await refresh();
+        }
+      };
+      const onVerify = async (id) => {
+        const r = await act(`verify:${id}`, () => callApi("archiveVerify", { id }));
+        if (r.ok) {
+          const v = r.value ?? {};
+          setNote(v.ok
+            ? { tone: "info", text: T("arcVerifyOk", { files: v.files ?? 0 }) }
+            : { tone: "error", text: T("arcVerifyBad", { missing: (v.missing ?? []).length, mismatched: (v.mismatched ?? []).length }) });
+        }
+      };
+      const onDrill = async (id) => {
+        const r = await act(`drill:${id}`, () => callApi("archiveDrill", { id }));
+        if (r.ok) {
+          const v = r.value ?? {};
+          setNote(v.ok
+            ? { tone: "info", text: T("arcDrillOk", { sessions: v.sessions ?? 0, files: v.files ?? 0 }) }
+            : { tone: "error", text: T("arcDrillBad", { count: (v.mismatched ?? []).length }) });
+        }
+      };
+      const onDetail = async (id) => {
+        const r = await act(`detail:${id}`, () => callApi("archiveDetail", { id }));
+        if (r.ok) { setDetail(r.value ?? null); setConfirmRestore(null); }
+      };
+      const onRestore = async (id, workspace, sessionId) => {
+        const key = `${id}/${workspace}/${sessionId}`;
+        if (confirmRestore !== key) { setConfirmRestore(key); setConfirmDelete(null); return; }
+        setConfirmRestore(null);
+        const r = await act(`restore:${key}`, () => callApi("archiveRestoreSession", { id, workspace, sessionId }));
+        if (r.ok) setNote({ tone: "info", text: T("arcRestoreOk", { files: r.value?.restored ?? 0 }) });
+      };
+      const onDelete = async (id) => {
+        if (confirmDelete !== id) { setConfirmDelete(id); setConfirmRestore(null); return; }
+        setConfirmDelete(null);
+        const r = await act(`delete:${id}`, () => callApi("archiveDelete", { id }));
+        if (r.ok) {
+          if (detail !== null && detail.id === id) setDetail(null);
+          await refresh();
+        }
+      };
+      const onToggle = async (next) => {
+        const r = await act("toggle", () => callApi("setArchiveEnabled", { enabled: next }));
+        if (r.ok) await refresh();
+      };
+
+      const header = h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } },
+        h("div", { style: { fontSize: 14, fontWeight: 600 } }, T("arcTitle")),
+        h("div", { style: arcMuted }, T("arcHint")),
+        status === null ? null : h("div", { style: arcMuted },
+          T("arcDir") + "：" + String(status.dir ?? "") + " · " + T("arcStats", {
+            archives: status.archives ?? 0,
+            size: fmtBytes(status.archiveBytes),
+            sessions: status.checkpointSessions ?? 0,
+            cpSize: fmtBytes(status.checkpointBytes)
+          })));
+
+      const coinstall = status?.coinstalled?.rewind === true
+        ? h("div", { style: { ...arcBox, borderColor: "#d9a441" } }, T("arcCoinstall"))
+        : null;
+
+      const controls = h("div", { ...arcRow, marginTop: 4 },
+        h("button", { type: "button", style: { ...arcBtn, fontWeight: 600 }, disabled: busy !== "" || !enabled, onClick: () => void onBackup() }, busy === "backup" ? T("arcBusy") : T("arcBackup")),
+        h("button", { type: "button", style: arcBtn, disabled: busy !== "", onClick: () => { setNote(null); void refresh(); } }, T("arcRefresh")),
+        h("label", { style: { ...arcMuted, display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" } },
+          h("input", { type: "checkbox", checked: enabled, disabled: busy !== "", onChange: (e) => void onToggle(e.target.checked) }),
+          T("arcEnable")));
+
+      const noteBox = note === null ? null : h("div", { style: { fontSize: 12, color: note.tone === "error" ? "#d9534f" : undefined } }, note.text);
+
+      const rows = archives.map((a) => {
+        const deleting = confirmDelete === a.id;
+        const opened = detail !== null && detail.id === a.id;
+        return h("div", { key: a.id, style: arcBox },
+          h("div", { style: arcRow },
+            h("span", { style: { fontWeight: 600, fontSize: 13 } }, a.label || a.id),
+            h("span", { style: arcMuted }, fmtTime(a.createdAt)),
+            h("span", { style: arcMuted }, `${a.sessions} 会话 · ${a.files} 文件 · ${fmtBytes(a.bytes)}`)),
+          h("div", { style: arcRow },
+            h("button", { type: "button", style: arcBtn, disabled: busy !== "", onClick: () => void onVerify(a.id) }, busy === `verify:${a.id}` ? T("arcBusy") : T("arcVerify")),
+            h("button", { type: "button", style: arcBtn, disabled: busy !== "" || !enabled, onClick: () => void onDrill(a.id) }, busy === `drill:${a.id}` ? T("arcBusy") : T("arcDrill")),
+            h("button", { type: "button", style: arcBtn, disabled: busy !== "", onClick: () => void onDetail(a.id) }, opened ? T("arcDetailClose") : T("arcSessionsBtn")),
+            h("button", { type: "button", style: deleting ? { ...arcBtn, color: "#fff", background: "#d9534f" } : arcBtn, disabled: busy !== "", onClick: () => void onDelete(a.id) }, deleting ? T("arcConfirmDelete") : T("arcDelete")),
+            deleting ? h("button", { type: "button", style: arcBtn, onClick: () => setConfirmDelete(null) }, T("arcCancel")) : null));
+      });
+
+      const detailBox = detail === null ? null : h("div", { style: arcBox },
+        h("div", { style: { fontWeight: 600, fontSize: 13 } }, `${T("arcDetailTitle")} · ${detail.label || detail.id}`),
+        h("div", { style: arcMuted }, Array.isArray(detail.settings) && detail.settings.length > 0
+          ? T("arcDetailSettings", { list: detail.settings.join("、") })
+          : T("arcDetailSettingsNone")),
+        h("div", { style: arcMuted }, T("arcDetailSkills", { count: Array.isArray(detail.skills) ? detail.skills.length : 0 })),
+        h("div", { style: { fontSize: 13, fontWeight: 600, marginTop: 4 } }, T("arcDetailSessions", { count: Array.isArray(detail.sessions) ? detail.sessions.length : 0 })),
+        !Array.isArray(detail.sessions) || detail.sessions.length === 0
+          ? h("div", { style: arcMuted }, T("arcDetailNone"))
+          : detail.sessions.map((s) => {
+              const key = `${detail.id}/${s.workspace}/${s.sessionId}`;
+              const confirming = confirmRestore === key;
+              return h("div", { key, style: arcRow },
+                h("span", { style: { fontSize: 12, fontFamily: "monospace" } }, s.sessionId),
+                h("span", { style: arcMuted }, `${s.workspace} · ${fmtBytes(s.bytes)} · ${fmtTime(s.mtimeMs)}`),
+                h("button", { type: "button", style: confirming ? { ...arcBtn, color: "#fff", background: "#d9534f" } : arcBtn, disabled: busy !== "" || !enabled, onClick: () => void onRestore(detail.id, s.workspace, s.sessionId) }, confirming ? T("arcConfirmRestore") : T("arcRestore")),
+                confirming ? h("button", { type: "button", style: arcBtn, onClick: () => setConfirmRestore(null) }, T("arcCancel")) : null);
+            }));
+
+      return h("div", { style: { display: "flex", flexDirection: "column", gap: 8, fontSize: 13 } },
+        header,
+        coinstall,
+        controls,
+        noteBox,
+        archives.length === 0 && list !== null ? h("div", { style: arcMuted }, T("arcEmpty")) : null,
+        rows.length > 0 ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } }, rows) : null,
+        detailBox);
+    }
+
     return {
       inject: ["slots", "sessions", "workspaces", "uiWorkspace", "locale"],
       apply(ctx) {
@@ -1004,6 +1301,12 @@ window.__ModuleLoader__.load({
         ctx.slots.inject("conversation.input.left", () => ctx.slots.register({
           name: "conversation.input.left", id: "dsh-ngplus-quick", order: 90, locale: NS, inject: (sessionId) => ({ sessionId })
         }, (p) => guardSlot("conversation.input.left", QuickMenu({ ...p, ctx }))));
+
+        // 设置 → 插件 → 二周目：存档面板。0.2.3-alpha.1 起官方用 plugins.bundle.config（按包名）挂插件详情页；
+        // 老宿主没有这个槽时 slots.inject 等不到声明，其余功能不受影响。
+        ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({
+          name: "plugins.bundle.config", key: SELF_NAME, locale: NS
+        }, (p) => guardSlot("plugins.bundle.config", ArchivePanel({ ...p, ctx }))));
 
         ctx.effect(() => {
           const onKey = (e) => {

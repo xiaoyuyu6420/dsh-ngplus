@@ -4,7 +4,7 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-0.1.0 ships the first module: **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9, fully verified on DSH 0.3.0-rc.5 and 0.4.0-rc.2). A backup / machine-migration module is on the roadmap, see [docs/ROADMAP.md](docs/ROADMAP.md).
+0.2.0 ships two modules: **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9) and **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
 
 Every assistant answer gets a "Roll back here" action in its official action row. It forks a new session before that question, archives the original, optionally restores the workspace files changed after that turn (per-turn content-addressed checkpoints, honours `.gitignore`, no git needed), and puts the original question back in the composer. The confirm bar shows "will restore N files, delete M" before anything is written. Next to the composer there is a "Quick ▾" menu: saved prompts, input history, one-click continue, starred messages, copy turn as Markdown, rest reminder.
 
@@ -12,9 +12,26 @@ Every assistant answer gets a "Roll back here" action in its official action row
 
 **Do not install alongside dsh-rewind**: the buttons and Quick menu would appear twice. Pick one; NG+ is its superset direction. Storage is separate (`~/.dsh/storages/dsh-ngplus/`), so uninstalling either leaves the other alone.
 
+If both do end up installed, NG+ backs off on its own: it reads the same profile's `package.json` and, when `dsh-rewind` is listed next to it, stops recording checkpoints, skips git auto-commit, renders neither the action row nor the Quick menu, and shows a "pick one" notice in its settings panel. To switch over, disable or uninstall dsh-rewind in the plugin manager and restart.
+
+## Archive (new in 0.2.0)
+
+Settings → Plugins → NG+ has an Archive panel:
+
+- **Back up now**: copies sessions (`$DSH_HOME/sessions/**`), settings (`settings.yaml` / `settings.json`) and skills (`$DSH_HOME/skills/**`) into `~/.dsh/storages/dsh-ngplus/archives/<id>/` with a SHA-256 for every file. `session.lock` and symlinks are skipped.
+- **Verify**: re-hashes every file and reports "N missing / M mismatched".
+- **Drill**: extracts the whole archive into a temp directory, re-checks every file, then cleans up — proof that it can actually be restored.
+- **Sessions**: lists the sessions inside the archive; "Restore" puts one session back under `$DSH_HOME/sessions/`. Refuses if the target already exists; archive files are hash-checked before writing.
+- **Delete**: removes the whole archive after a second confirmation.
+- **Module switch**: turn it off and no new archives are written (`archiveCreate` / `archiveDrill` / `archiveRestoreSession` refuse); existing archives stay viewable, verifiable and deletable. The switch and limits live in `config.json` (`archive`, `maxArchives` default 20, `maxCheckpointSessions` default 200, `maxCheckpointBytes` default 512 MiB).
+
+An archive is a plain directory plus `manifest.json` — no tar/zip, zero dependencies, and damage stays visible. `package.json` declares `storages/dsh-ngplus` through the `dsh.dataDirs` protocol (v2) so compatible tools such as dsh-backup can discover it.
+
+0.2.0 covers exactly those four things (backup / browse + verify / single-session restore / drill); machine-migration ZIP import/export, offline rescue, scheduled backups and encryption stay in 0.2.x and later. For full machine migration today, dsh-backup is still the more complete tool.
+
 Relationship to the older plugins: [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) and [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) stay independent and are not replaced or overwritten. Until the backup module lands here, keep using dsh-backup for backups.
 
-Targets DSH 0.3.x and 0.4.0-rc.x. After the rename to NG+, all gates were re-run on both hosts: contract 18/18, host e2e 14/14, real-turn e2e 22/22 (0.3.0-rc.5 and 0.4.0-rc.2). Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md).
+Targets DSH 0.3.x and 0.4.0-rc.x. After the 0.2.0 update, all gates were re-run on both hosts: contract 19/19, host e2e 20/20, real-turn e2e 22/22 (0.3.0-rc.5 and 0.4.0-rc.2). Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md).
 
 ## Screenshots
 
@@ -56,17 +73,17 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.1.0.tgz` from v0.1.0 on).
+The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.2.0.tgz` from v0.2.0 on).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.1.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.2.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.1.0.tgz                   # pinned version
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.2.0.tgz                   # pinned version
 # once it is on npm: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus
 ```
 
@@ -91,15 +108,15 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Verification
 
-0.1.0 re-ran every gate on both hosts after the rename: DSH 0.3.0-rc.5 (macOS arm64 desktop) and 0.4.0-rc.2 (npm CLI, isolated install). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
+0.2.0 re-ran every gate on both hosts: DSH 0.3.0-rc.5 (macOS arm64 desktop) and 0.4.0-rc.2 (npm CLI, isolated install). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
 
 | Test | Command | Result |
 |---|---|---|
-| Host unit tests | `node scripts/test-host.mjs --strict` | 20/20 (snapshots, restore, auth, git auto-commit, concurrency, blob budget) |
-| Real-host boot smoke | `node scripts/e2e-host.mjs` | 14/14 (isolated DSH_HOME, tarball install, boot, client bundle, API 401/405/404) |
+| Host unit tests | `node scripts/test-host.mjs --strict` | 26/26 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, module switch, retention, checkpoint cap, co-install detection) |
+| Real-host boot smoke | `node scripts/e2e-host.mjs` | 20/20 (isolated DSH_HOME, tarball install, boot, client bundle, API 401/405/404, archive create/list/verify/drill/delete) |
 | Two real turns | `node scripts/e2e-turn.mjs` | 22/22 (isolated home plus a local fake model endpoint; two real conversation turns, checkpoints written to disk, HTTP restore puts the files back; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
 | Client static check | `node scripts/check-client-static.mjs --strict` | PASS (`ctx.<service>` access matches the `inject` declaration; the bundle loads and applies in a sandbox) |
-| Runtime contract check | `node scripts/check-runtime-contract.mjs` | 18/18 (`DSH_ASAR` may point at any host asar; run this first after upgrading DSH, see [docs/runtime-contract.md](docs/runtime-contract.md)) |
+| Runtime contract check | `node scripts/check-runtime-contract.mjs` | 19/19 (`DSH_ASAR` may point at any host asar; run this first after upgrading DSH, see [docs/runtime-contract.md](docs/runtime-contract.md)) |
 | GUI walkthrough (engine 0.3.8) | ad-hoc CDP script, not a formal gate | two turns show the button row; ↶ previews "will restore 1 file, delete 1"; after confirming, files are restored, the original session is archived and the question is back in the new session's composer; 0 console errors |
 
 All tests use a temporary `DSH_HOME` and never touch your real `~/.dsh`. The e2e scripts report an explicit SKIP when `dsh`, `pnpm` or the network is unavailable.

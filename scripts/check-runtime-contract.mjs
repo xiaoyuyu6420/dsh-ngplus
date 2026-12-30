@@ -248,6 +248,16 @@ const CONTRACTS = [
       { label: "MessageIconActions extraActions 接缝", re: /extraActions:\s*assistantActions/ },
     ],
   },
+  {
+    id: "C12",
+    title: "dsh-client-ui-plugin-manager / client-runner: 设置 → 插件详情页的 plugins.bundle.config（keyed/root，按包名 key，view: page）槽存在",
+    why: "0.2.0 的「存档」面板挂在 plugins.bundle.config 上（key = 包名 @xiaoyuyu6420/dsh-ngplus）；这是 0.2.3-alpha.1 移除 settings.plugins.tab 之后官方给 bundle 配置的入口，槽名、key 规则或 owner props 变化会让存档面板从设置页消失。",
+    files: ["dsh-client-ui-plugin-manager/lib/client.js", "dsh-cordis-client-runner/lib/client.js"],
+    needs: [
+      { label: "slot 契约 {key:`plugins.bundle.config`,kind:`keyed`,scope:`root`}", re: /\{key:`plugins\.bundle\.config`,kind:`keyed`,scope:`root`/ },
+      { label: "插件详情页 renderSlot(`plugins.bundle.config`,{view:`page`},{entryKey:pkg.name})", re: /renderSlot\(`plugins\.bundle\.config`,\{view:`page`\},\{entryKey:pkg\.name\}/ },
+    ],
+  },
 ];
 //#endregion
 

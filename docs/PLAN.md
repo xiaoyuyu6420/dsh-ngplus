@@ -1,6 +1,6 @@
 # 二周目 NG+（dsh-ngplus）插件规划 v1
 
-日期：2026-12-30 · 状态：待确认
+日期：2026-12-30 · 状态：已确认（2026-12-30 拍板，见 §10）
 依据：[docs/research-2026-12.md](research-2026-12.md)（生态调研）、[docs/ROADMAP.md](ROADMAP.md)（早期备忘）
 
 ## 1. 要解决的事
@@ -170,3 +170,16 @@ dsh-backup 是 MIT、自有仓库，功能面齐全但体量大（41 万行含�
 - **真实的好处**：单包、零依赖、一份 `engines.dsh`、一套契约测试；不会出现聚合包特有的问题——成员 peer 版本错配、路由撞车（dsh-web #2115）、成员不在已装清单不可审计（#2155）、同名工具互相遮蔽（vision-toolkit #208）、被迫整包使用（better-sidebar #1526）。
 - **不会自动免疫的**：宿主自身升级照样可能改槽位/服务（0.2.2 改过 client slot API、0.4 把 `session/page` 改成 `session/events`）。靠的是每次宿主升级先跑契约复核、`engines.dsh` 只声明实测版本，而不是「原生」两个字。
 - **代价**：功能越多，单包的回归面越大——所以每个模块逐项可关、有独立开关和测试，模块加进来自带门禁。
+
+## 10. 拍板与 0.2.0 实施记录（2026-12-30）
+
+用户确认按 v1 执行：§8 四个问题全部取推荐项（A）；§9 借鉴清单按现写法进 0.3 / 0.4 / 0.5；§9.4 的兼容性口径照写进 README。
+
+- 0.1.x 底座补齐与 0.2.0 存档 MVP 合并为一个版本 **0.2.0** 发布（0.1.x 从未单独发包，npm 仍未发布）。
+- 已落地（0.2.0）：
+  - `package.json` 声明 `dsh.dataDirsVersion: 2` 与 `dsh.dataDirs`（`root: dshHome`、`path: storages/dsh-ngplus`、`role: config`、`exclude: ["*.tmp"]`）——按 dsh-data-dirs 协议，供 dsh-backup / dsh-config-manager 等兼容工具发现。
+  - 同装检测：同一 profile 的 `package.json`（`dsh.profile.bundles` 或 `dependencies`）里同时有 `@xiaoyuyu6420/dsh-rewind` 与 `@xiaoyuyu6420/dsh-ngplus` 时，二周目的 host 不记检查点、不自动提交，client 的助手操作行与快捷菜单不渲染；设置页显示「二选一」提示。旧插件一行未动。
+  - 落盘上限：`maxCheckpointSessions`（默认 200）/ `maxCheckpointBytes`（默认 512 MiB）——进程首次开新会话检查点时把最旧的会话检查点目录清到上限内（当前会话不动，warn 日志）；`maxArchives`（默认 20）——新建存档后清理超出份数的旧存档，返回值带 `pruned`。client 侧收藏上限 200 条/会话、输入历史 50 条/会话。
+  - 存档 MVP（设置 → 插件 → 二周目 → 存档面板，官方槽 `plugins.bundle.config`，key = 包名）：手动备份（会话 `$DSH_HOME/sessions/**`、设置 `settings.yaml/settings.json`、技能 `$DSH_HOME/skills/**`，跳过 `session.lock` 与符号链接）→ 浏览与校验（逐文件 SHA-256）→ 隔离演练（解到临时目录逐份复核后清理）→ 单会话找回（目标已存在就拒绝，归档文件先校验再写）→ 删除；模块开关写入 `config.json` 的 `archive` 键（关掉不写新存档，`archiveCreate/Drill/Restore` 拒绝）。
+  - 存档格式：目录 + `manifest.json`（`schema: 1`、`entries[].{path,size,sha256,mtimeMs}`），零依赖，不打包 tar/zip；`0.2.x` 的导出/导入 ZIP、离线救援、定时备份仍按计划后置。
+  - 门禁更新：host 单测 26（新增存档闭环 / 模块开关 / 保留份数 / 检查点上限 / 同装检测×2）、运行时契约 19（新增 C12 `plugins.bundle.config`）、host e2e 20（新增 status + 存档五步）、真实轮次 e2e 22；0.3.0-rc.5 / 0.4.0-rc.2 两端全绿。

@@ -408,6 +408,58 @@ async function main() {
   }));
   check("未知方法返回 404（API 前缀路由生效）", unknownRes.status === 404, `HTTP ${unknownRes.status}`);
 
+  // ---------- 5b. 0.2.0 存档 API：在真实宿主上备份→列表→校验→演练→删除 ----------
+  const archiveApi = async (method, payload) => {
+    const res = await fetch(`${base}/dsh-ngplus/api/${method}`, authed({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload ?? {}),
+      signal: AbortSignal.timeout(30_000),
+    }));
+    const text = await res.text();
+    let json;
+    try { json = JSON.parse(text); } catch { /* 下面断言会报 */ }
+    return { status: res.status, json, text };
+  };
+  const arcStatus = await archiveApi("status", {});
+  check(
+    "status: archiveEnabled=true、coinstalled.rewind=false、返回数据目录",
+    arcStatus.status === 200 && arcStatus.json?.value?.archiveEnabled === true && arcStatus.json?.value?.coinstalled?.rewind === false && typeof arcStatus.json?.value?.dir === "string",
+    `HTTP ${arcStatus.status} body=${arcStatus.text.slice(0, 240)}`,
+  );
+  const arcCreated = await archiveApi("archiveCreate", { label: "e2e" });
+  const arcId = arcCreated.json?.value?.id;
+  check(
+    "archiveCreate 建出一份存档（id/label/计数齐全）",
+    arcCreated.status === 200 && arcCreated.json?.ok === true && typeof arcId === "string" && arcCreated.json.value.label === "e2e" && typeof arcCreated.json.value.sessions === "number",
+    `HTTP ${arcCreated.status} body=${arcCreated.text.slice(0, 240)}`,
+  );
+  const arcList = await archiveApi("archiveList", {});
+  check(
+    "archiveList 能看到刚建的存档",
+    arcList.status === 200 && Array.isArray(arcList.json?.value?.archives) && arcList.json.value.archives.some((a) => a.id === arcId),
+    `HTTP ${arcList.status} body=${arcList.text.slice(0, 240)}`,
+  );
+  const arcVerify = await archiveApi("archiveVerify", { id: arcId });
+  check(
+    "archiveVerify 校验通过（missing/mismatched 都为空）",
+    arcVerify.status === 200 && arcVerify.json?.value?.ok === true && arcVerify.json.value.missing.length === 0 && arcVerify.json.value.mismatched.length === 0,
+    `HTTP ${arcVerify.status} body=${arcVerify.text.slice(0, 240)}`,
+  );
+  const arcDrill = await archiveApi("archiveDrill", { id: arcId });
+  check(
+    "archiveDrill 隔离演练通过（解到临时目录逐份校验并清理）",
+    arcDrill.status === 200 && arcDrill.json?.value?.ok === true && arcDrill.json.value.verified === arcDrill.json.value.files,
+    `HTTP ${arcDrill.status} body=${arcDrill.text.slice(0, 240)}`,
+  );
+  const arcDel = await archiveApi("archiveDelete", { id: arcId });
+  const arcListAfter = await archiveApi("archiveList", {});
+  check(
+    "archiveDelete 删除后列表为空",
+    arcDel.status === 200 && arcListAfter.status === 200 && arcListAfter.json?.value?.archives?.length === 0,
+    `del=${arcDel.status} after=${arcListAfter.text.slice(0, 200)}`,
+  );
+
   // ---------- 6. 启动日志：无插件报错 / slot crash ----------
   const bootLog = fs.readFileSync(bootLogPath, "utf8");
   const pluginLines = bootLog.split("\n").filter((line) => line.includes("dsh-ngplus"));
