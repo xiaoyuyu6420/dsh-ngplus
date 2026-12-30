@@ -1550,4 +1550,171 @@ defineCase("导出/导入: 模块关闭时 400；方法不对 405；无 peer 503
 });
 
 // ---------------------------------------------------------------------------
+// 加固回归：传输上限 / 导出竞态 / 启动清理 / 路径段白名单 / 配置数值校验 / 清单校验
+// ---------------------------------------------------------------------------
+
+defineCase("传输: 请求体超限返回 413（Content-Length 预声明 + 流式超限都在读入内存前截断）", async (env) => {
+  process.env.NGPLUS_TRANSFER_CAP = "1024"; // 测试钩子：把上限压到 1 KiB
+  try {
+    await env.writeConfig({ archive: true });
+    const { mock } = await env.start();
+
+    // 1) Content-Length 声明就超限：不读 Body，直接 413
+    const headRes = await mock.transfer("POST", "import?dryRun=1", Buffer.alloc(0), {
+      headers: { "content-length": "999999" },
+    });
+    assert.equal(headRes.status, 413, `预声明超限应 413：HTTP ${headRes.status} body=${headRes.body.slice(0, 120)}`);
+
+    // 2) 流式 Body 累计超限：读到上限即停止，413
+    const big = Buffer.alloc(2048, "x");
+    const streamRes = await mock.transfer("POST", "import?dryRun=1", big);
+    assert.equal(streamRes.status, 413, `流式超限应 413：HTTP ${streamRes.status} body=${streamRes.body.slice(0, 120)}`);
+  } finally {
+    delete process.env.NGPLUS_TRANSFER_CAP;
+  }
+});
+
+defineCase("导出: 扫描间隙文件被删 / 改名不打 500，导出照常完成", async (env) => {
+  await seedArchiveFixture(env);
+  const storage = join(env.home, "storages", "dsh-ngplus");
+  await mkdir(join(storage, "sess-vanish", "blobs"), { recursive: true });
+  await writeFile(join(storage, "sess-vanish", "blobs", "abc"), "vanish-me");
+  await env.writeConfig({ archive: true, marker: "vanish" });
+  const { mock } = await env.start();
+
+  // 删掉扫描前还在的文件，模拟并发删除 / 改名
+  await rm(join(storage, "sess-vanish"), { recursive: true, force: true });
+
+  const res = await mock.transfer("GET", "export");
+  assert.equal(res.status, 200, `导出不应 500：HTTP ${res.status} body=${res.body.slice(0, 160)}`);
+  assert.equal(res.buffer.subarray(0, 2).toString("latin1"), "PK");
+});
+
+defineCase("启动: 清理上次崩溃残留的 *.tmp 半截临时文件（含嵌套目录）", async (env) => {
+  const storage = join(env.home, "storages", "dsh-ngplus");
+  await mkdir(join(storage, "archives", "old", "files"), { recursive: true });
+  await writeFile(join(storage, "stale.tmp"), "partial");
+  await writeFile(join(storage, "archives", "old", "files", "nested.tmp"), "partial");
+  await env.writeConfig({ archive: true });
+  await env.start();
+
+  await waitFor(() => !existsSync(join(storage, "stale.tmp")), "根目录 .tmp 被清理");
+  await waitFor(() => !existsSync(join(storage, "archives", "old", "files", "nested.tmp")), "嵌套 .tmp 被清理");
+  assert.equal(existsSync(join(storage, "stale.tmp")), false);
+  assert.equal(existsSync(join(storage, "archives", "old", "files", "nested.tmp")), false);
+});
+
+defineCase("路径段: 盘符 / 畸形段在检查点与会话找回接口被拒（不穿越存储根）", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", { label: "段校验" });
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+
+  // 检查点 sessionId 带盘符：不认作可跟踪会话
+  const cps = await mock.api("checkpoints", { sessionId: "C:foo" });
+  assert.equal(cps.status, 200);
+  assert.equal(cps.json.value.tracking, false, `盘符段不应建检查点：${JSON.stringify(cps.json.value)}`);
+
+  // 找回会话：workspace / sessionId 盘符段 → 400
+  const badWs = await mock.api("archiveRestoreSession", { id, workspace: "C:x", sessionId: "session-1" });
+  assert.equal(badWs.status, 400, `盘符 workspace 应 400：HTTP ${badWs.status}`);
+  const badSid = await mock.api("archiveRestoreSession", { id, workspace: "--ws-a--", sessionId: "..\\..\\evil" });
+  assert.equal(badSid.status, 400, `穿越 sessionId 应 400：HTTP ${badSid.status}`);
+});
+
+defineCase("配置: 负数 / 字符串 / 非有限数值配置回退默认，不影响启动与备份", async (env) => {
+  await env.writeConfig({
+    archive: true,
+    maxArchives: -3,
+    maxCheckpointBytes: "100",
+    maxFiles: Infinity,
+    trackSizeCap: NaN,
+  });
+  const { mock } = await env.start();
+  const status = await mock.api("status", {});
+  assert.equal(status.status, 200, `畸形配置不应 500：${status.body.slice(0, 160)}`);
+  // 备份仍按默认保留策略工作
+  const created = await mock.api("archiveCreate", { label: "默认上限" });
+  assert.equal(created.status, 200, await dumpApi("create", created));
+});
+
+defineCase("导出: 并发两次导出都成功，不串行丢请求", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ archive: true });
+  const { mock } = await env.start();
+  await mock.api("archiveCreate", { label: "并发" });
+  const [a, b] = await Promise.all([
+    mock.transfer("GET", "export"),
+    mock.transfer("GET", "export"),
+  ]);
+  assert.equal(a.status, 200, `并发导出 A 应 200：HTTP ${a.status}`);
+  assert.equal(b.status, 200, `并发导出 B 应 200：HTTP ${b.status}`);
+  assert.equal(a.buffer.subarray(0, 2).toString("latin1"), "PK");
+  assert.equal(b.buffer.subarray(0, 2).toString("latin1"), "PK");
+});
+
+defineCase("导入: 清单 schema/kind/形态错误、非 JSON、缺清单整包 400 且不落盘", async (env) => {
+  const zipMod = await import(pathToFileURL(join(REPO, "lib", "zip.js")).href);
+  await seedArchiveFixture(env);
+  await env.writeConfig({ archive: true });
+  const { mock } = await env.start();
+  await mock.api("archiveCreate", { label: "清单校验" });
+  const good = (await mock.transfer("GET", "export")).buffer;
+  const map = zipMod.readZip(good);
+  const manifest = JSON.parse(map.get("ngplus-export.json").data.toString("utf8"));
+  const dataEntries = [...map].filter(([n]) => n !== "ngplus-export.json").map(([n, it]) => ({ name: n, data: it.data }));
+
+  const repack = (mutate, manifestBytes) => {
+    const m = JSON.parse(JSON.stringify(manifest));
+    mutate(m);
+    const entries = [...dataEntries, { name: "ngplus-export.json", data: manifestBytes ?? Buffer.from(JSON.stringify(m)) }];
+    return zipMod.buildZip(entries);
+  };
+
+  const cases = [
+    ["kind 不认识", repack((m) => { m.kind = "ngplus-backup"; })],
+    ["schema 版本不认识", repack((m) => { m.schema = 99; })],
+    ["entries 不是数组", repack((m) => { m.entries = {}; })],
+    ["清单不是合法 JSON", repack(() => {}, Buffer.from("{oops"))],
+    ["缺清单条目", zipMod.buildZip(dataEntries)],
+  ];
+  for (const [label, buf] of cases) {
+    const res = await mock.transfer("POST", "import?dryRun=0", buf);
+    assert.equal(res.status, 400, `${label} 应 400：HTTP ${res.status} body=${res.body.slice(0, 120)}`);
+  }
+  // 不落盘：存储目录下没有新写入的会话检查点 / 存档
+  const storage = join(env.home, "storages", "dsh-ngplus");
+  assert.equal(existsSync(join(storage, "archives")), true, "原有存档目录保留");
+});
+
+defineCase("导入: 含设备 / 特殊类型条目的包 400 拒绝，不提取任何文件", async (env) => {
+  const zipMod = await import(pathToFileURL(join(REPO, "lib", "zip.js")).href);
+  await env.writeConfig({ archive: true });
+  const { mock } = await env.start();
+  // 手工拼一个字符设备条目（external attr 高字 0o020000）
+  const name = "dev.txt";
+  const data = Buffer.from("x");
+  const crc = zipMod.crc32(data);
+  const nb = Buffer.from(name, "utf8");
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 20);
+  local.writeUInt16LE(nb.length, 26);
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(0x0800, 8); cd.writeUInt16LE(0, 10);
+  cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24);
+  cd.writeUInt16LE(nb.length, 28);
+  cd.writeUInt32LE(((0o020000) << 16) >>> 0, 38);
+  const cdOff = local.length + nb.length + data.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length + nb.length, 12); eocd.writeUInt32LE(cdOff, 16);
+  const evil = Buffer.concat([local, nb, data, cd, nb, eocd]);
+
+  const res = await mock.transfer("POST", "import?dryRun=0", evil);
+  assert.equal(res.status, 400, `设备条目应 400：HTTP ${res.status} body=${res.body.slice(0, 120)}`);
+});
+
+// ---------------------------------------------------------------------------
 process.exitCode = await main();

@@ -30,6 +30,9 @@ jobs:
       - name: Syntax check
         run: node --check index.js && node --check client.js
 
+      - name: ZIP adversarial unit tests
+        run: node scripts/test-zip.mjs --strict
+
       - name: Host unit tests
         run: node scripts/test-host.mjs --strict
 
