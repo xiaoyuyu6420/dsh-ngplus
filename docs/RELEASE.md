@@ -3,7 +3,7 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.2.0）
+## 1. 渠道一览（0.2.1）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
@@ -19,7 +19,7 @@
 
 ```sh
 node --check index.js && node --check client.js
-node scripts/test-host.mjs --strict          # 26 条 host 单测
+node scripts/test-host.mjs --strict          # 29 条 host 单测
 node scripts/check-client-static.mjs --strict # client 静态守卫
 ```
 
@@ -36,12 +36,23 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-turn.mjs
 DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 ```
 
-0.2.0 在两个宿主上重跑：契约 19/19、host e2e 20/20、真实轮次 e2e 22/22、存档 e2e 36/36（0.3.0-rc.5 与 0.4.0-rc.2），详见 `docs/e2e-archive.md`。
+0.2.1 在两个宿主上重跑：host 单测 29/29、契约 19/19、host e2e 20/20、真实轮次 e2e 22/22、存档 e2e 36/36（0.3.0-rc.5 与 0.4.0-rc.2），详见 `docs/e2e-archive.md`。
 引擎的宿主契约复核历史见 compat-rc5 / compat-022 / compat-030 / compat-040 四份文档。
 
 ## 3. npm 发布前置
 
 1. 名字已定：「二周目 NG+」(`dsh-ngplus`)。npm 包名一发基本定死。
 2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-ngplus`。
-3. `gh workflow run publish.yml --ref v0.2.0`（或重推 tag）。
+3. `gh workflow run publish.yml --ref v0.2.1`（或重推 tag）。
    publish.yml 对 E404/E403/EOTP 只发 warning 放行，其它错误照常失败。
+
+## 4. 发版记录
+
+### 0.2.1（2026-12-30）
+
+0.2.0 的补丁版，内容：
+- 存档：修复真机「设置」采集落空（补收 `profiles/<名>/cordis.patch.yml` 与 `package.json`，排除凭据/`node_modules`/备份档）；畸形 manifest 条目不再让接口 500；原子写失败不留 `.tmp`。
+- 测试：新增 `scripts/e2e-archive.mjs`（36 项真机闭环，两端 36/36），host 单测 26 → 29。
+- 界面：客户端换用统一设计 token 与内联 SVG 图标，补齐按钮态、确认条层级、快捷菜单分组、存档面板徽标；`locale/*.json` 同步补齐。
+- 打包：`files` 补 `assets/` 与 `screenshots.json`；README 单文件阈值口径订正。
+- 评审记录：`docs/REVIEW-0.2.0.md`；e2e 记录：`docs/e2e-archive.md`。

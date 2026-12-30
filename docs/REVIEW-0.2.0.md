@@ -2,7 +2,7 @@
 
 评审基线：main `2c89f0e`，worktree `/Users/xiao/Desktop/dsh/wt/review`，分支 `review-fixes`。
 范围：`index.js`（宿主半区）、`client.js`（客户端半区）、`scripts/` 门禁、`package.json`、`install.sh`、`locale/`、`README*.md`。
-评审日期：2026-12-30。
+评审日期：2026-12-30。本报告的修复已随 **0.2.1** 发布（0.2.0 保持原样，未改动已发内容）。
 
 ## 结论先行
 

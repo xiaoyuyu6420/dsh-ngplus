@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-当前版本 0.2.0 有两个模块：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9），以及**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话）。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+当前版本 0.2.1 有两个模块：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9），以及**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话）。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.2.1 是 0.2.0 的补丁版：修复存档「设置」采集漏掉真机 profile 配置、畸形清单条目导致接口 500、原子写残留 `.tmp`；补齐存档的真机 e2e；客户端界面换了一套更统一的样式与图标；打包清单补上市场素材。
 
 [English](README.en.md)
 
@@ -50,7 +52,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.2.0/dsh-ngplus-0.2.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.2.1/dsh-ngplus-0.2.1.tgz
 ```
 
 桌面端：设置 → 插件 → 添加插件，填仓库地址或 tarball 本地路径，装完完全退出再打开。
@@ -81,15 +83,16 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 
 ## 测试
 
-0.2.0 在两个宿主上重跑全部离线门禁与真机 e2e：
+0.2.1 在两个宿主上重跑全部离线门禁与真机 e2e：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2 |
 |---|---|---|
-| host 单测 | 26/26 | 26/26 |
+| host 单测 | 29/29 | 29/29 |
 | client 静态守卫 | PASS | PASS |
 | 运行时契约 | 19/19 | 19/19 |
 | host e2e（隔离 profile 真装真启） | 20/20 | 20/20 |
 | 真实轮次 e2e（假模型跑两轮） | 22/22 | 22/22 |
+| 存档 e2e（备份/校验/增改/演练/找回/删除） | 36/36 | 36/36 |
 
 跑法见 [docs/RELEASE.md](docs/RELEASE.md)。
 
