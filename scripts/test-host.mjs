@@ -2284,5 +2284,195 @@ defineCase("回收站: 宿主无 deleteSession 时自管删文件、越界拒绝
   assert.equal(badRestore.status, 400);
 });
 
+defineCase("M7 时间线逐轮读数: token 按轮聚合 / 无上报为 null / 耗时与改动文件对齐检查点", async (env) => {
+  const store = storeDir(env, "s-tl");
+  await mkdir(store, { recursive: true });
+  const sha = (c) => c.repeat(64).slice(0, 64);
+  await writeFile(join(store, "baseline.json"), JSON.stringify({ kind: "baseline", turn: 0, endSeq: -1, at: 1, files: { "a.txt": { sha: sha("1"), size: 1, mtimeMs: 1 } } }));
+  await writeFile(join(store, "turn-1.json"), JSON.stringify({ kind: "turn", turn: 1, endSeq: 3, at: 2, files: { "a.txt": { sha: sha("2"), size: 2, mtimeMs: 2 }, "b.txt": { sha: sha("3"), size: 3, mtimeMs: 2 } } }));
+  await writeFile(join(store, "turn-2.json"), JSON.stringify({ kind: "turn", turn: 2, endSeq: 6, at: 3, files: { "a.txt": { sha: sha("2"), size: 2, mtimeMs: 2 } } }));
+  const events = [
+    ev("turn/start", 0, { turn: 1 }),
+    ev("assistant/message", 1, { turn: 1, step: 0, usage: { inputTokens: 100, outputTokens: 50 } }),
+    ev("assistant/message", 2, { turn: 1, step: 1, usage: { inputTokens: 20, outputTokens: 10, cacheReadTokens: 5, reasoningTokens: 3, totalTokens: 30 } }),
+    ev("turn/end", 3, { turn: 1, reason: { kind: "completed" } }),
+    ev("turn/start", 4, { turn: 2 }),
+    ev("assistant/message", 5, { turn: 2, step: 0 }),
+    ev("turn/end", 6, { turn: 2, reason: { kind: "cancelled" } }),
+    ev("turn/start", 7, { turn: 3 }),
+    ev("assistant/message", 8, { turn: 3, step: 0, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 999 } }),
+    ev("turn/end", 9, { turn: 3, reason: { kind: "completed" } })
+  ];
+  const session = mkSession({ id: "s-tl", cwd: await env.ws("ws-tl"), events });
+  const { mock } = await env.start({ sessions: [session] });
+  const res = await mock.api("timeline", { sessionId: "s-tl" });
+  assert.equal(res.status, 200, await dumpApi("timeline", res));
+  const value = res.json.value;
+  assert.equal(value.turns.length, 3, `turns=${JSON.stringify(value.turns)}`);
+  const [t1, t2, t3] = value.turns;
+  assert.equal(t1.durationMs, 3);
+  assert.equal(t1.usageReported, true);
+  assert.equal(t1.usageSteps, 2);
+  assert.deepEqual({ input: t1.tokens.input, output: t1.tokens.output, cacheRead: t1.tokens.cacheRead, reasoning: t1.tokens.reasoning, total: t1.tokens.total }, { input: 120, output: 60, cacheRead: 5, reasoning: 3, total: 180 });
+  assert.equal(t1.tokens.totalInconsistent, false);
+  assert.deepEqual(t1.changedFiles, { added: ["b.txt"], modified: ["a.txt"], deleted: [], total: 2 }, JSON.stringify(t1.changedFiles));
+  assert.equal(t2.reason, "cancelled");
+  assert.equal(t2.usageReported, false, "无 usage 上报的轮次不得当成 0");
+  assert.equal(t2.tokens, null);
+  assert.deepEqual(t2.changedFiles.deleted, ["b.txt"]);
+  assert.equal(t2.changedFiles.total, 1);
+  assert.equal(t3.usageReported, true);
+  assert.equal(t3.tokens.totalInconsistent, true, "total 与 input+output 明显不符要标出来");
+  assert.equal(t3.hasCheckpoint, false);
+  assert.equal(t3.changedFiles.total, 0);
+  assert.equal(JSON.stringify(value).includes("cost"), false, "读数不得包含花费 / 价表字段");
+
+  const bad = await mock.api("timeline", { sessionId: "../x" });
+  assert.equal(bad.status, 400);
+});
+
+defineCase("M2 定时备份: 首次立刻跑一次、锚点落盘、未到期不重复、错过周期只补跑一次", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ autoBackupEnabled: true, autoBackupIntervalHours: 1 });
+  const schedulePath = join(env.home, "storages", "dsh-ngplus", "schedule.json");
+  const { mock } = await env.start();
+  await waitForFile(schedulePath, "schedule.json");
+  await waitFor(async () => (await mock.api("archiveList", {})).json.value.archives.length === 1, "首次定时备份");
+  let sched = await readJsonFile(schedulePath);
+  assert.equal(sched.failures, 0);
+  assert.ok(Math.abs(sched.nextAt - (Date.now() + 3600_000)) < 5000, `nextAt 应约为一小时后：${sched.nextAt}`);
+  assert.ok(typeof sched.lastSuccessAt === "number");
+  const first = (await mock.api("archiveList", {})).json.value.archives[0];
+  assert.equal(first.label, "定时备份");
+
+  // 锚点未到期：重启后不立刻再备
+  mock.disposeAll();
+  const { mock: mock2 } = await env.start();
+  await sleep(120);
+  sched = await readJsonFile(schedulePath);
+  sched.nextAt = Date.now() - 5 * 3600_000; // 错过约 5 个周期
+  await writeFile(schedulePath, JSON.stringify(sched));
+  mock2.disposeAll();
+  const { mock: mock3 } = await env.start();
+  await waitFor(async () => (await mock3.api("archiveList", {})).json.value.archives.length === 2, "补跑一次备份");
+  await sleep(250);
+  const archives = (await mock3.api("archiveList", {})).json.value.archives;
+  assert.equal(archives.length, 2, "错过多个周期只补跑一次，不得连环追周期");
+  const sched3 = await readJsonFile(schedulePath);
+  assert.ok(sched3.nextAt > Date.now() + 3000_000, `补跑后下一次从当前起算：${sched3.nextAt}`);
+  const infoLogs = mock3.logs.filter((l) => l.message.includes("scheduled backup caught up"));
+  assert.equal(infoLogs.length, 1, "补跑只记一条 info");
+
+  // 关闭开关：即便锚点过期也不跑，不写新备份
+  mock3.disposeAll();
+  await env.writeConfig({ autoBackupEnabled: false, autoBackupIntervalHours: 1 });
+  const expired = { ...sched3, nextAt: Date.now() - 3600_000 };
+  await writeFile(schedulePath, JSON.stringify(expired));
+  const { mock: mock4 } = await env.start();
+  await sleep(200);
+  assert.equal((await mock4.api("archiveList", {})).json.value.archives.length, 2, "关闭开关后不得跑定时备份");
+  assert.deepEqual(await readJsonFile(schedulePath), expired, "关闭时不得改写锚点");
+});
+
+defineCase("M2 定时备份失败: 退避重试（5min→10min）且日志不刷屏", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ autoBackupEnabled: true, autoBackupIntervalHours: 1 });
+  // 用同名文件堵住 archives 目录，让备份必定失败
+  await writeFile(join(env.home, "storages", "dsh-ngplus", "archives"), "block");
+  const schedulePath = join(env.home, "storages", "dsh-ngplus", "schedule.json");
+  const { mock } = await env.start();
+  await waitForFile(schedulePath, "schedule.json（失败锚点）");
+  const first = await readJsonFile(schedulePath);
+  assert.equal(first.failures, 1);
+  assert.ok(typeof first.lastError === "string" && first.lastError.length > 0);
+  const delay1 = first.nextAt - first.lastAttemptAt;
+  assert.ok(delay1 >= 5 * 60_000 - 50 && delay1 <= 5 * 60_000 + 50, `第一次失败退避应约 5 分钟：${delay1}`);
+  const warns = () => mock.logs.filter((l) => l.level === "warn" && l.message.includes("scheduled backup failed"));
+  assert.equal(warns().length, 1);
+
+  // 只失败两次：重启时锚点已到期，应该再尝试一次并退避到 10 分钟，日志不重复爆
+  mock.disposeAll();
+  await writeFile(schedulePath, JSON.stringify({ ...first, nextAt: Date.now() - 1000 }));
+  const { mock: mock2 } = await env.start();
+  await waitFor(async () => (await readJsonFile(schedulePath)).failures === 2, "第二次失败");
+  const second = await readJsonFile(schedulePath);
+  const delay2 = second.nextAt - second.lastAttemptAt;
+  assert.ok(delay2 >= 10 * 60_000 - 50 && delay2 <= 10 * 60_000 + 50, `第二次失败退避应约 10 分钟：${delay2}`);
+  assert.equal(mock2.logs.filter((l) => l.level === "warn" && l.message.includes("scheduled backup failed")).length, 0, "非 1/10 次失败不打印 warn，避免刷屏");
+  mock2.disposeAll();
+});
+
+defineCase("M3 rescue 脚本: 不启 DSH 列备份 / 校验 / 隔离目录找回 / 损坏备份非 0 退出", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", { label: "rescue 用" });
+  assert.equal(created.status, 200, await dumpApi("archiveCreate", created));
+  const id = created.json.value.id;
+  mock.disposeAll();
+  const rescue = (args) => new Promise((resolvePromise) => {
+    execFile(process.execPath, [join(REPO, "scripts", "rescue.mjs"), ...args, "--home", env.home], { timeout: 20_000 }, (error, stdout, stderr) => {
+      resolvePromise({ code: error?.code ?? 0, stdout: String(stdout), stderr: String(stderr) });
+    });
+  });
+  const listed = await rescue(["list"]);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.ok(listed.stdout.includes(id) && listed.stdout.includes("rescue 用"), listed.stdout);
+  const verified = await rescue(["verify", id]);
+  assert.equal(verified.code, 0, verified.stderr);
+  assert.ok(verified.stdout.includes("校验通过"), verified.stdout);
+
+  const out = join(env.root, "rescue-out");
+  const restored = await rescue(["restore", id, "--session", "--ws-a--/session-1", "--out", out]);
+  assert.equal(restored.code, 0, restored.stderr);
+  const restoredDir = join(out, "sessions", "--ws-a--", "session-1");
+  assert.deepEqual(await readdir(restoredDir), ["session.v4.jsonl.zstd"], "只找回该会话文件，session.lock 不应带出");
+  assert.equal(await readFile(join(restoredDir, "session.v4.jsonl.zstd"), "utf8"), "logdata-1");
+  assert.equal(existsSync(join(out, "settings.yaml")), false, "单会话找回不碰设置");
+  const again = await rescue(["restore", id, "--session", "--ws-a--/session-1", "--out", out]);
+  assert.equal(again.code, 2, "目标已存在默认拒绝覆盖");
+
+  const badId = await rescue(["verify", "../escape"]);
+  assert.equal(badId.code, 2, "非法 id 非 0 退出");
+
+  // 篡改备份内容：verify 必须非 0，restore 必须拒绝且不写目标
+  const storedFile = join(env.home, "storages", "dsh-ngplus", "archives", id, "files", "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd");
+  await writeFile(storedFile, "tampered!");
+  const badVerify = await rescue(["verify", id]);
+  assert.equal(badVerify.code, 2, "损坏备份校验应失败");
+  assert.ok(badVerify.stderr.includes("sha256"), badVerify.stderr);
+  const out2 = join(env.root, "rescue-out2");
+  const badRestore = await rescue(["restore", id, "--session", "--ws-a--/session-1", "--out", out2]);
+  assert.equal(badRestore.code, 2);
+  assert.equal(existsSync(join(out2, "sessions")), false, "校验失败不得写入任何文件");
+});
+
+defineCase("M2 定时备份设置接口: setAutoBackup 写配置并即时生效、非法间隔 400、关闭清定时器", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const before = await mock.api("archiveList", {});
+  assert.equal(before.status, 200);
+  assert.equal(before.json.value.autoBackup.enabled, false);
+  assert.equal(before.json.value.autoBackup.intervalHours, 24);
+  const bad = await mock.api("setAutoBackup", { enabled: true, intervalHours: 0 });
+  assert.equal(bad.status, 400);
+  const bad2 = await mock.api("setAutoBackup", { enabled: "yes" });
+  assert.equal(bad2.status, 400);
+  const on = await mock.api("setAutoBackup", { enabled: true, intervalHours: 12 });
+  assert.equal(on.status, 200, await dumpApi("setAutoBackup", on));
+  assert.deepEqual(on.json.value, { enabled: true, intervalHours: 12 });
+  const rawCfg = JSON.parse(await readFile(join(env.home, "storages", "dsh-ngplus", "config.json"), "utf8"));
+  assert.equal(rawCfg.autoBackupEnabled, true);
+  assert.equal(rawCfg.autoBackupIntervalHours, 12);
+  await waitFor(async () => (await mock.api("archiveList", {})).json.value.archives.length === 1, "开启后立即备份一次");
+  const after = await mock.api("archiveList", {});
+  assert.equal(after.json.value.autoBackup.enabled, true);
+  assert.equal(after.json.value.autoBackup.intervalHours, 12);
+  assert.ok(after.json.value.autoBackup.nextAt > Date.now() + 11 * 3600_000);
+  const off = await mock.api("setAutoBackup", { enabled: false });
+  assert.equal(off.status, 200);
+  assert.equal(off.json.value.enabled, false);
+  assert.equal((await mock.api("archiveList", {})).json.value.autoBackup.enabled, false);
+});
+
 // ---------------------------------------------------------------------------
 process.exitCode = await main();

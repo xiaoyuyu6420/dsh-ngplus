@@ -51,5 +51,5 @@
 - `scripts/test-zip.mjs`：27 条 ZIP 对抗单测（穿越矩阵 / 设备条目 / 数据描述符 / ZIP64 extra / 本地中央不一致 / CRC 篡改 / 炸弹封顶等），27/27。
 - `scripts/test-host.mjs`：往返 + 跳过不覆盖、篡改/截断/越界路径/清单外整包拒绝、模块关闭 400 / 405 / 503，外加加固轮 8 条（413、导出竞态、启动清 tmp、盘符段、配置数值、并发导出、清单校验、设备条目），40/40。
 - `scripts/e2e-archive.mjs` D 段 14 项（含系统 `unzip -t` 校验、未登录鉴权拒绝、垃圾包 / 坏清单 / 设备条目对抗），两端 53/53。
-- 其余门禁：client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 22/22（M1 验收时；合入 M4/M5/M8 与加固后当前基线为 host 46/46、契约 20/20、e2e-turn 33/33、e2e-archive 53/53）。
+- 其余门禁：client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 22/22（M1 验收时；0.3.0 发布时基线为 host 54/54、契约 20/20、e2e-turn 44/42、e2e-archive 53/53）。
 - 加固轮明细与未修项见 `docs/HARDENING-0.2.1-m1.md`。

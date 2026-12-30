@@ -202,7 +202,7 @@ dsh-backup 是 MIT、自有仓库，功能面齐全但体量大（41 万行含�
 ### 11.3 需求取舍（按需求侧调研建议）
 
 - 0.3 收窄为三件事：**自家分叉树图谱 + 回退前文件 diff 预览 + 归档治理（搜索 / 回收站 / 子会话归属）**。
-- 0.3 **不做**节点花费 / token 读数（需求侧证据弱，多为计量 bug）；不做通用画布白板（dsh-synapse / dsh-archived-chats 已在位，图谱必须绑自家分叉/回退事件）；不做 redo 前进栈。
+- 0.3 **不做**节点花费 / 费用折算（M7 只做 token/耗时/改动文件读数，2026-12-31 用户指示恢复；无上报如实写「未上报」）；不做通用画布白板（dsh-synapse / dsh-archived-chats 已在位，图谱必须绑自家分叉/回退事件）；不做 redo 前进栈。
 - 0.4 收束（分支盲选对比）、0.5 失败回合救援维持原计划；0.5 的失败救援只在宿主官方失败态可识别时做，不自造重试入口。
 
 ### 11.4 0.3.0 里程碑顺序（细化自 explore-0.3 §3）
@@ -218,7 +218,7 @@ M4 分叉映射落盘 → M5 图谱视图 + 头部入口 → M8 回退前 diff �
 - [x] **M5 二周目图谱 UI**（2026-12-30）：会话头部槽 `conversation.session.header.actions` 挂 28px 图标按钮 + `position: fixed` 悬浮分叉树面板（按按钮 rect 定位/翻面、视口夹边、resize/scroll 重排）；节点来自 `lineageTree` 连通块，按深度缩进，「当前」徽标，读数只给 id 前 8 位 / 切在第 N 条 / 运行中 / 会话已不在；点击 `uiWorkspace.openSession` 切换，已不在的节点只提示；加载/失败重试/空态齐全；14 个文案键四处同步（含补漏的 `lineageRunning`）；`check-runtime-contract` 新增 C13 断言头部槽契约；预览页加 `view=lineage` 与明暗两张截图。门禁：host 35/35、client 静态 PASS、契约 20/20、e2e-host 20/20、e2e-turn 30/30、e2e-archive 48/48，两端一致。设计见 [m5-lineage-ui.md](m5-lineage-ui.md)。
 - [x] **M8 回退前文件 diff 预览**（2026-12-30）：新增 `preview` API（只读，语义与 `restore dryRun` 对齐）与 `lib/diff.js`（零依赖 LCS 行级 diff，裁公共前后缀、3 行上下文、输出上限）；返回文件清单（修改/新增/删除/跳过 + 原因）与前 20 条文本文件的 hunk；上限：清单 200 条、单文件 256 KiB、单方向 800 行、输出 160 行，二进制/过大/缺 blob 各自退化；客户端确认条改调 `preview`，加「查看将改动的文件（N）」展开清单与逐行 diff（+15 文案键四处同步）；预览页加 `view=diff` 与明暗截图。门禁：host 单测 38/38（+3）、client 静态 PASS、契约 20/20、e2e-host 20/20、e2e-turn 33/33（+F 段 3 项真机）、e2e-archive 48/48，两端一致。设计见 [m8-diff-preview.md](m8-diff-preview.md)。
 - [x] **M6 归档治理 v1**（2026-12-30）：新增 6 个 API（`governanceList/governanceUnarchive/governanceDelete/recycleList/recycleRestore/recyclePurge`）；归档集取 `workspaceRegistry.archivedSessionIds` + `lineage.json` 摘要/父子 + `persistence.stat` header；删除守卫（子分支/运行中/非法 id）→ 先写自有回收站（默认 30 天，`recycleDays`/`recycleAutoPurge` 可配）→ 优先宿主 `deleteSession`，`Unsupported/UnknownSession` 时兜底自管删 JSONL 会话目录并摘归档集残留，写句柄占用（0.4）不绕过宿主直接 400；删会话不碰检查点、不删图谱边；客户端存档面板下加「归档会话」区块（搜索/取消归档并打开/二次确认删除/回收站还原与清除）。门禁：host 单测 49/49（+3）、client 静态 PASS、契约 20/20、e2e-host 20/20、e2e-turn 39/39（0.3，+G 段 6 项）/37（0.4，G 删除链路按设计跳过）、e2e-archive 53/53，两端一致。设计见 [m6-archive-governance.md](m6-archive-governance.md)。
-- [ ] M7 时间线逐轮读数（仅 token + 耗时 + 改动文件）
-- [ ] M9 失败回合救援（0.5 前置）
-- [ ] M2 定时备份
-- [ ] M3 rescue 脚本
+- [x] **M7 时间线逐轮读数**（2026-12-31，按用户 2026-12-31 指示恢复并收尾）：`timeline {sessionId}` 只读汇总逐轮读数——轮次窗口/耗时来自 `turn/start`+`turn/end`，token 来自 `assistant/message.data.usage` 按轮聚合（input/output/cacheRead/cacheWrite/reasoning/total；无上报 `tokens:null` 且界面显示「未上报」，不当 0；total 不符带标记），改动文件来自检查点快照比对（added/modified/deleted/total）；不引入价表、不显示花费；上限 200 轮。客户端会话头部图谱面板加「轮次读数 / 分叉图谱」切换与读数列表（13 键四处同步）。门禁：host 54/54（+1 用例）、client 静态 PASS、契约 20/20、e2e-host 20/20、e2e-turn 44/44（0.3，+H 段 5 项真机 token 对账/改动文件/blob 对账/无花费字段）/42（0.4）、e2e-archive 53/53。设计见 [m7-m2-m3.md](m7-m2-m3.md)。
+- [x] **M2 定时备份**（2026-12-31）：只备二周目自有数据（检查点、存档、分叉映射、配置），默认关闭；配置 `autoBackupEnabled` / `autoBackupIntervalHours`（1–720，默认 24）；链式 setTimeout 调度（无 setInterval，unref，dispose 清理）；锚点 `schedule.json`，错过多个周期只补跑一次、下一次从当前起算；失败按 5 分钟起翻倍退避、仅第 1 次及每 10 次记 warn；API `setAutoBackup` 与 `archiveList.autoBackup`；存档面板加开关与间隔下拉、下次/上次时间行（5 键四处同步）。门禁：host 54/54（+3 用例：调度/补跑/关闭开关/退避/设置接口）、client 静态 PASS、契约 20/20、e2e-host 20/20、e2e-turn 44/44（0.3）/42（0.4）、e2e-archive 53/53。设计见 [m7-m2-m3.md](m7-m2-m3.md)。
+- [ ] M9 失败回合救援（0.5 前置；按约定等宿主官方失败态，不做）
+- [x] **M3 rescue 脚本**（2026-12-31）：`scripts/rescue.mjs` 单文件零依赖，不启动 DSH；`list` / `verify <id>` / `restore <id> --session <工作区>/<会话 id> [--out <目录>] [--force]`；只写会话日志（跳过 `session.lock`）、先整份校验、目标存在拒绝覆盖、临时文件+rename；损坏备份非 0 退出。`package.json` 加 `rescue` script；文档 [RESCUE.md](RESCUE.md) 含手动演练步骤；host 54/54（+1 用例）。

@@ -4,9 +4,9 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-0.2.1 ships two modules: **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9) and **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
+0.3.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
 
-0.2.1 is a patch on top of 0.2.0: it fixes archive settings collection missing the live profile config, malformed manifest entries returning 500, and leftover `.tmp` files on failed atomic writes; adds a real-host e2e for the archive module; restyles the client UI with a consistent design system; and ships the marketplace assets in the npm tarball.
+New in 0.3.0: ZIP export/import (preview before writing, existing files are skipped); `lineage.json` branch map plus a "NG+ graph" panel in the session header; diff preview before a rewind; archive governance (search/archive away/unarchive, delete into a recycle bin, restore, purge); "Turn readings" inside the graph panel (per-turn input/output tokens, duration, changed files — no cost display, and "token usage not reported" when the model/host does not report any); scheduled backups (NG+ own data only, off by default, configurable interval, one catch-up run after missed cycles, backoff on failure); and `scripts/rescue.mjs`, a single-file offline rescue tool that lists, verifies and restores one session without starting DSH (`node scripts/rescue.mjs list | verify <id> | restore <id> --session <workspace>/<session id> [--out <dir>]`).
 
 Every assistant answer gets a "Roll back here" action in its official action row. It forks a new session before that question, archives the original, optionally restores the workspace files changed after that turn (per-turn content-addressed checkpoints, honours `.gitignore`, no git needed), and puts the original question back in the composer. The confirm bar shows "will restore N files, delete M" before anything is written. Next to the composer there is a "Quick ▾" menu: saved prompts, input history, one-click continue, starred messages, copy turn as Markdown, rest reminder.
 
@@ -29,11 +29,18 @@ Settings → Plugins → NG+ has an Archive panel:
 
 An archive is a plain directory plus `manifest.json` — no tar/zip, zero dependencies, and damage stays visible. `package.json` declares `storages/dsh-ngplus` through the `dsh.dataDirs` protocol (v2) so compatible tools such as dsh-backup can discover it.
 
-0.2.0 covers exactly those four things (backup / browse + verify / single-session restore / drill); machine-migration ZIP import/export, offline rescue, scheduled backups and encryption stay in 0.2.x and later. For full machine migration today, dsh-backup is still the more complete tool.
+0.3.0 adds to the Archive panel:
 
-Relationship to the older plugins: [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) and [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) stay independent and are not replaced or overwritten. Until the backup module lands here, keep using dsh-backup for backups.
+- **Export / import ZIP**: packs NG+ storage (checkpoints, archives, branch map, config) into a ZIP for another machine; import previews first and skips existing files. Entries outside the manifest, tampered entries and truncated archives are rejected as a whole without writing anything.
+- **Archive governance**: lists sessions archived by rewinds, searchable, can unarchive and open; delete goes into the NG+ recycle bin first (30 days by default, `recycleDays` / `recycleAutoPurge` configurable) where entries can be restored or purged.
+- **Scheduled backup**: backs up NG+ own data only (checkpoints, archives, branch map, config) and never touches DSH sessions or settings. Off by default; when on it runs every 24 hours by default with a configurable interval. The anchor is `schedule.json`; any number of missed cycles results in a single catch-up run; failures back off from 5 minutes (doubling) without flooding logs.
+- **Offline rescue**: `scripts/rescue.mjs` needs no DSH process; step-by-step drill in [docs/RESCUE.md](docs/RESCUE.md).
 
-Targets DSH 0.3.x and 0.4.0-rc.x. After the 0.2.0 update, all gates were re-run on both hosts: contract 19/19, host e2e 20/20, real-turn e2e 22/22 (0.3.0-rc.5 and 0.4.0-rc.2). Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md).
+For whole-machine migration that includes DSH sessions, settings and skills, [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) is still the more complete tool. Encryption and whole-store rollback are not done.
+
+Relationship to the older plugins: [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) and [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) stay independent and are not replaced or overwritten. NG+ archive is scoped to NG+ own data plus optional DSH sessions/settings/skills snapshots; keep dsh-backup for full-machine migration.
+
+Targets DSH 0.3.x and 0.4.0-rc.x. All gates were re-run for 0.3.0 on both hosts (0.3.0-rc.5 and 0.4.0-rc.2), see Verification below. Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md).
 
 ## Screenshots
 
@@ -75,17 +82,17 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.2.1.tgz` from v0.2.1 on).
+The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.3.0.tgz` from v0.3.0 on).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.2.1.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.3.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.2.1.tgz                   # pinned version
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.3.0.tgz                   # pinned version
 # once it is on npm: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus
 ```
 
@@ -110,14 +117,14 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Verification
 
-Current main (0.2.1 plus 0.3.0 milestones M1 export/import, M4 branch map, M5 branch graph, M8 diff preview, and the hardening pass) re-ran every gate on both hosts: DSH 0.3.0-rc.5 (macOS arm64 desktop) and 0.4.0-rc.2 (npm CLI, isolated install). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
+0.3.0 re-ran every gate on both hosts: DSH 0.3.0-rc.5 (macOS arm64 desktop) and 0.4.0-rc.2 (npm CLI, isolated install). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
 
 | Test | Command | Result |
 |---|---|---|
 | ZIP adversarial unit tests | `node scripts/test-zip.mjs --strict` | 27/27 (traversal matrix, symlink/device/FIFO/socket entries, data descriptor, ZIP64 extra, local/central mismatch, CRC tamper, bomb caps, truncation) |
-| Host unit tests | `node scripts/test-host.mjs --strict` | 46/46 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, startup tmp sweep, segment allowlist, config numeric validation, import manifest checks) |
+| Host unit tests | `node scripts/test-host.mjs --strict` | 54/54 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, governance + recycle bin, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, import manifest checks, timeline readings, scheduled backup anchor/catch-up/backoff/settings, rescue script) |
 | Real-host boot smoke | `node scripts/e2e-host.mjs` | 20/20 (isolated DSH_HOME, tarball install, boot, client bundle, API 401/405/404, archive create/list/verify/drill/delete) |
-| Two real turns | `node scripts/e2e-turn.mjs` | 33/33 (isolated home plus a local fake model endpoint; two real conversation turns, checkpoints written to disk, HTTP restore puts the files back; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
+| Two real turns | `node scripts/e2e-turn.mjs` | 44/44 on 0.3.0-rc.5, 42/42 on 0.4.0-rc.2 (isolated home plus a local fake model endpoint; two real turns, checkpoints and restore, branch map, diff preview, archive governance and per-turn readings; two governance-delete assertions are skipped on 0.4 by design because of the active write handle; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
 | Archive end-to-end | `node scripts/e2e-archive.mjs` | 53/53 (backup, browse, verify, tamper detection, drill, single-session restore with overwrite refusal, delete, module switch, retention pruning, co-install detection, unauthenticated transfer rejection, garbage/bad-manifest/device-entry imports; see [docs/e2e-archive.md](docs/e2e-archive.md)) |
 | Client static check | `node scripts/check-client-static.mjs --strict` | PASS (`ctx.<service>` access matches the `inject` declaration; the bundle loads and applies in a sandbox) |
 | Runtime contract check | `node scripts/check-runtime-contract.mjs` | 20/20 (`DSH_ASAR` may point at any host asar; run this first after upgrading DSH, see [docs/runtime-contract.md](docs/runtime-contract.md)) |
@@ -147,19 +154,25 @@ The client side is stored in the browser's localStorage:
 - `dsh-ngplus.restIntervalMs`: rest reminder interval, 45 minutes by default
 - `dsh-ngplus.history.<sessionId>` and `dsh-ngplus.stars.<sessionId>`: input history and stars
 
-## How it differs from other rewind plugins
+## How it differs from other rewind / session tools
 
-There are more than a dozen rewind plugins for DSH. The left column is this plugin; the right column is the in-place approach, which most of them use.
+Forking plus file restore is not unique to NG+. Each of the closest plugins is stronger at something:
 
-| | This plugin | In-place rewind |
+| Plugin | What it is good at | How NG+ differs |
 |---|---|---|
-| Conversation | Forks a new session before that question and moves the original one to the archive. History is left as it was | Rewrite or truncate the current session in place |
-| Files | A content-addressed checkpoint is stored at the end of every turn (honours `.gitignore`). Restore writes back only the files that turn changed and deletes the ones it added. Works without a git repository | git stash, commits or worktree, or copying whole directories |
-| Before restoring | The confirm bar tells you "will restore N files, delete M" first | Usually runs immediately |
-| git | Optional: one automatic commit before each turn. Only when the session's working directory is the repository root and no merge or rebase is in progress; on by default, can be turned off | Most do not |
-| Other | The "Quick ▾" menu next to the composer | Most only do rewind |
+| [PerryLink/dsh-checkpoint-rewind](https://github.com/PerryLink/dsh-checkpoint-rewind) | Three-state checkpoints, fork, pairwise diffs, per-file selection, a settings page | It snapshots at action granularity and lets you pick files one by one; NG+ snapshots per turn, previews the full file list and a line diff before restoring, and has no per-file restore picker |
+| [Anionex/dsh-turn-rewind](https://github.com/Anionex/dsh-turn-rewind) | Change ledger, drift preview, selective restore | It is a ledger with selective restore; NG+ is built around "rewind = fork, original goes to archive", with archive, backup and governance in the same plugin |
+| [liangmianya/dsh-synapse](https://github.com/liangmianya/dsh-synapse) | General session lineage / relation graph, larger ecosystem | Its graph is general and read-only; NG+'s graph is tied to its own fork/rewind edges, nodes jump back to archived sessions, and it ships governance (unarchive, recycle bin) |
+| [Ultroncn/dsh-archived-chats](https://github.com/Ultroncn/dsh-archived-chats) | Browsing and reading archived chats | It focuses on "seeing"; NG+ focuses on "getting back and getting rid of": restore a session into the active list, delete into a recycle bin, search your own archive map |
 
-Forking plus file restore is not unique to this plugin. `PerryLink/dsh-checkpoint-rewind` and `Anionex/dsh-turn-rewind` also fork the session and restore files, with more around it (a settings page, per-file selection, diffs, a snapshot before every tool call). What differs here: checkpoints are taken per turn rather than per tool call; there is no settings page, only the confirm bar; zero dependencies; an optional git commit before each turn (`yamingmou/dsh-retrace` has auto-commits too); and the "Quick ▾" menu. If you need per-file selection or diffs, pick one of those two.
+Where NG+ stands apart:
+
+- **Rewind is a fork**: an in-place undo wipes the old conversation; NG+ opens a new run and keeps the old save intact in the archive, one click to jump back. There is no redo stack and no "undo the last restore".
+- **One line**: rewind + branch graph + archive governance + archive/ZIP transfer + scheduled backups + offline rescue in one plugin, zero runtime dependencies.
+- **Look before restoring**: the confirm bar shows "will restore N files, delete M", the file list and a line diff for text files; binaries and oversized files only report a size change.
+- **Turn readings**: per-turn input/output tokens, duration and changed files; no price table, no cost display, and "not reported" when the host/model gives no usage.
+
+What NG+ does not claim: backups cover DSH sessions/settings/skills and NG+ own data, with no encryption, no cross-plugin archive compatibility (it does not read dsh-backup archives) and no whole-store rollback.
 
 ## Known limitations
 
@@ -167,6 +180,10 @@ Forking plus file restore is not unique to this plugin. `PerryLink/dsh-checkpoin
 - Files larger than `blobSizeCap` (1MB by default) are fingerprinted but their content is not stored, so they are skipped on restore and counted in `skipped`.
 - A session workspace that is an ancestor of `$DSH_HOME` (for example the whole home directory) is not tracked, so `~/.dsh` and the credentials in it never end up in a snapshot.
 - The button row is mounted into the official assistant action row (`conversation.chat.assistant-actions`, `order:999`, placed last), so it appears once the turn finishes. A running turn has none.
+- Scheduled backups cover NG+ own data only (checkpoints, archives, branch map, config), not DSH sessions/settings/skills; off by default. Intervals are whole hours (1–720); missed cycles are caught up once, not replayed.
+- Turn readings come from `assistant/message.data.usage` in the host session log; when nothing is reported they say "token usage not reported" instead of estimating or converting to money.
+- On DSH 0.4, governance delete refuses sessions that still hold an active write handle instead of bypassing the host; on 0.3 it falls back to removing the session log directory and letting the host clean up.
+- The rescue script restores session logs only (skips `session.lock`); settings, skills, checkpoints and archives are not restored.
 - Input history and stars live in the browser, per session. After a rewind or fork the turn numbers shift, so an old star may point at a different turn.
 - For a cold session after a host restart, restore relies on the session persistence log, so the plugin must have created a checkpoint while the session was live.
 - Checkpoints live in `~/.dsh/storages/dsh-ngplus/` and are evicted by `maxTotalBlobBytes`. If the session workspace contains credential directories (for example the default workspace is inside your home directory), those files go into snapshots too. Exclude them with `ignoreNames` or `ignorePatterns`, or do not use a sensitive directory as a session workspace.

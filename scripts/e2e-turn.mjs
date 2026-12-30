@@ -419,6 +419,10 @@ async function waitForTurnCheckpoint(sessionId, turn, timeoutMs = TURN_TIMEOUT_M
 // 主流程
 // ---------------------------------------------------------------------------
 
+function cp1Sha(storeDir, turn) {
+  try { return JSON.parse(fs.readFileSync(path.join(storeDir, `turn-${turn}.json`), "utf8")).files?.["A.txt"]?.sha; } catch { return undefined; }
+}
+
 async function main() {
   console.log(`[e2e-turn] repo=${REPO}`);
   console.log(`[e2e-turn] node=${process.version} platform=${process.platform}`);
@@ -782,6 +786,7 @@ async function main() {
   // ---------- A5：全程无 crash / 无插件报错 ----------
   // 交叉校验：宿主自己的会话日志里也必须有 turn/end，且 seq 与插件检查点的 endSeq 一一对应。
   let logTurnEnds = [];
+  let pageRecords = [];
   let logReadError = "";
   try {
     // session/page 的 throughSeq 必须等于宿主当前游标：先用 session/list 取该会话的最新 seq。
@@ -802,7 +807,8 @@ async function main() {
       if (!/404|not found/i.test(pageError.message)) throw pageError;
       page = await rpc("session/events", pageRequest, 30_000);
     }
-    logTurnEnds = (page.records ?? []).map((record) => record.event).filter((event) => event?.type === "turn/end");
+    pageRecords = page.records ?? [];
+    logTurnEnds = pageRecords.map((record) => record.event).filter((event) => event?.type === "turn/end");
   } catch (error) {
     logReadError = error.message;
   }
@@ -816,6 +822,63 @@ async function main() {
   } else {
     warn("会话日志直读失败（session/page 与 session/events），跳过交叉校验（不影响 A1–A4）", logReadError);
   }
+
+  // ---------- H：M7 时间线逐轮读数（token / 耗时 / 改动文件） ----------
+  const tl = await pluginApi("timeline", { sessionId });
+  const tlTurns = Array.isArray(tl?.turns) ? tl.turns : [];
+  check(
+    "H1 timeline 返回真实的 2 轮，按轮递增且有起止耗时",
+    tlTurns.length === 2
+      && tlTurns[0].turn === 1 && tlTurns[1].turn === 2
+      && tlTurns[0].durationMs > 0 && tlTurns[1].durationMs > 0,
+    JSON.stringify(tlTurns.map((t) => ({ turn: t.turn, durationMs: t.durationMs, reported: t.usageReported, tokens: t.tokens }))),
+  );
+  // 从宿主会话日志独立聚合 assistant/message 的 data.usage，与 timeline 逐轮对账
+  const usageByTurn = new Map();
+  for (const record of pageRecords) {
+    const event = record.event;
+    if (event?.type !== "assistant/message" || !Number.isInteger(event.data?.turn)) continue;
+    const usage = event.data?.usage;
+    if (usage === null || typeof usage !== "object") continue;
+    const row = usageByTurn.get(event.data.turn) ?? { input: 0, output: 0, steps: 0 };
+    if (typeof usage.inputTokens === "number") row.input += usage.inputTokens;
+    if (typeof usage.outputTokens === "number") row.output += usage.outputTokens;
+    row.steps += 1;
+    usageByTurn.set(event.data.turn, row);
+  }
+  const h2Detail = tlTurns.map((row) => {
+    const expected = usageByTurn.get(row.turn) ?? null;
+    if (expected === null) return { turn: row.turn, ok: row.usageReported === false && row.tokens === null, why: "日志无 usage → 应为「未上报」(tokens:null)" };
+    const ok = row.usageReported === true && row.tokens !== null
+      && row.tokens.input === expected.input && row.tokens.output === expected.output && row.usageSteps === expected.steps;
+    return { turn: row.turn, ok, why: `expected=${JSON.stringify(expected)} got=${JSON.stringify(row.tokens)}` };
+  });
+  check(
+    "H2 逐轮 token 与宿主日志里 usage 的累计对得上；无上报时为 null（不当成 0）",
+    h2Detail.every((x) => x.ok === true),
+    JSON.stringify(h2Detail),
+  );
+  const turn2Files = tlTurns[1]?.changedFiles ?? { added: [], modified: [], deleted: [] };
+  check(
+    "H3 改动文件清单与检查点一致：轮 1 改了 A.txt；轮 2 改了 A.txt、新增 B.txt，不含轮后新建的 C.txt",
+    tlTurns[0]?.changedFiles?.modified?.includes("A.txt") === true
+      && turn2Files.modified.includes("A.txt")
+      && turn2Files.added.includes("B.txt")
+      && !JSON.stringify(tlTurns).includes("C.txt"),
+    JSON.stringify(tlTurns.map((t) => t.changedFiles)),
+  );
+  // 和检查点 blob 对账：轮 2 里 A.txt / B.txt 的 sha 必须等于检查点记录与磁盘 blob 实际内容哈希
+  const cp2 = JSON.parse(fs.readFileSync(path.join(storeDir, "turn-2.json"), "utf8"));
+  const blobOk = ["A.txt", "B.txt"].every((rel) => {
+    const sha = cp2.files?.[rel]?.sha;
+    return typeof sha === "string" && fs.existsSync(path.join(blobsDir, sha)) && sha256(fs.readFileSync(path.join(blobsDir, sha), "utf8")) === sha;
+  });
+  check("H4 改动文件对应的检查点 sha 在 blobs/ 里都能对上（含磁盘内容哈希）", blobOk && cp2.files?.["A.txt"]?.sha !== cp1Sha(storeDir, 1), `cp2.A=${cp2.files?.["A.txt"]?.sha?.slice(0, 12)}`);
+  check(
+    "H5 timeline 响应不含任何花费 / 价表字段",
+    !/cost|price|pricing|usd|cny|美元|花费|费用/i.test(JSON.stringify(tl)),
+    Object.keys(tl ?? {}).join(","),
+  );
 
   const bootLog = fs.readFileSync(bootLogPath, "utf8");
   const crashLines = bootLog.split("\n").filter((line) => /slot entry crashed|failed to compose|plugin .*failed to load|uncaught|unhandled/i.test(line));

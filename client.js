@@ -136,6 +136,11 @@ window.__ModuleLoader__.load({
       arcDir: "数据目录",
       arcStats: "存档 {archives} 份（{size}）；检查点 {sessions} 个会话（{cpSize}）",
       arcEnable: "启用存档模块（关闭后不写入新存档）",
+      arcAuto: "定时备份（只备二周目自有数据）",
+      arcAutoEvery: "每 {h} 小时",
+      arcAutoNext: "下次定时备份：{time}",
+      arcAutoLast: "上次成功：{time}",
+      arcAutoFailed: "上次定时备份失败，已自动重试 {n} 次",
       arcBackup: "立即备份",
       arcRefresh: "刷新",
       arcBusy: "处理中…",
@@ -193,6 +198,19 @@ window.__ModuleLoader__.load({
       lineageRunning: "运行中",
       lineageOpenFailed: "切换失败：{message}",
       lineageHint: "点节点切换会话",
+      timelineTab: "轮次读数",
+      lineageTab: "分叉图谱",
+      timelineLoading: "正在读取轮次…",
+      timelineEmpty: "这个会话还没有可读的轮次。",
+      timelineFailed: "读不出来：{message}",
+      timelineRetry: "重试",
+      timelineTurn: "第 {n} 轮",
+      timelineDuration: "耗时 {v}",
+      timelineTokens: "入 {input} · 出 {output}",
+      timelineTokensExtra: "缓存读 {read} · 推理 {reasoning}",
+      timelineNoUsage: "token 未上报",
+      timelineChanged: "改动 {n} 个文件",
+      timelineNoFiles: "无改动文件",
       lineageUntitled: "未命名会话",
     };
     const EN = {
@@ -308,6 +326,11 @@ window.__ModuleLoader__.load({
       arcDir: "Data directory",
       arcStats: "{archives} archives ({size}); checkpoints for {sessions} sessions ({cpSize})",
       arcEnable: "Enable the archive module (no new archives are written when off)",
+      arcAuto: "Scheduled backup (NG+ own data only)",
+      arcAutoEvery: "every {h}h",
+      arcAutoNext: "Next scheduled backup: {time}",
+      arcAutoLast: "Last success: {time}",
+      arcAutoFailed: "Last scheduled backup failed (retried {n}x)",
       arcBackup: "Back up now",
       arcRefresh: "Refresh",
       arcBusy: "Working…",
@@ -365,6 +388,19 @@ window.__ModuleLoader__.load({
       lineageRunning: "running",
       lineageOpenFailed: "Could not switch: {message}",
       lineageHint: "Click a node to switch",
+      timelineTab: "Turn readings",
+      lineageTab: "Branch graph",
+      timelineLoading: "Reading turns…",
+      timelineEmpty: "No turns to show yet.",
+      timelineFailed: "Could not read: {message}",
+      timelineRetry: "Retry",
+      timelineTurn: "Turn {n}",
+      timelineDuration: "took {v}",
+      timelineTokens: "in {input} · out {output}",
+      timelineTokensExtra: "cache read {read} · reasoning {reasoning}",
+      timelineNoUsage: "token usage not reported",
+      timelineChanged: "{n} files changed",
+      timelineNoFiles: "No files changed",
       lineageUntitled: "Untitled session",
     };
 
@@ -858,6 +894,17 @@ window.__ModuleLoader__.load({
       const anchorRef = useRef(null);
       const floatRef = useRef(null);
       const [floatPos, setFloatPos] = useState(null);
+      const loadTimeline = async () => {
+        if (sid === "") return;
+        setTlError("");
+        try {
+          const value = await callApi("timeline", { sessionId: sid });
+          if (mountedRef.current) setTimeline(value ?? null);
+        } catch (err) {
+          if (mountedRef.current) setTlError(err instanceof Error ? err.message : String(err));
+        }
+      };
+
       const useIsoLayoutEffect = React.useLayoutEffect ?? useEffect;
       const rewindBlocked = useRewindBlocked();
       useIsoLayoutEffect(() => {
@@ -1430,6 +1477,14 @@ window.__ModuleLoader__.load({
         const r = await act("toggle", () => callApi("setArchiveEnabled", { enabled: next }));
         if (r.ok) await refresh();
       };
+      const onAutoToggle = async (next) => {
+        const r = await act("auto", () => callApi("setAutoBackup", { enabled: next }));
+        if (r.ok) await refresh();
+      };
+      const onAutoHours = async (hours) => {
+        const r = await act("auto", () => callApi("setAutoBackup", { enabled: true, intervalHours: hours }));
+        if (r.ok) await refresh();
+      };
 
       const TRANSFER_TIMEOUT_MS = 90_000;
       const onExport = async () => {
@@ -1555,7 +1610,24 @@ window.__ModuleLoader__.load({
         h("input", { ref: fileRef, type: "file", accept: ".zip,application/zip", style: { display: "none" }, onChange: (e) => void onFileChosen(e) }),
         h("label", { className: "ngp-check ngp-check--muted" },
           h("input", { type: "checkbox", checked: enabled, disabled: busy !== "", onChange: (e) => void onToggle(e.target.checked) }),
-          T("arcEnable")));
+          T("arcEnable")),
+        h("label", { className: "ngp-check ngp-check--muted" },
+          h("input", { type: "checkbox", checked: list?.autoBackup?.enabled === true, disabled: busy !== "" || !enabled, "data-dsh-ngplus-auto-backup": "toggle", onChange: (e) => void onAutoToggle(e.target.checked) }),
+          T("arcAuto")),
+        h("select", {
+          className: "ngp-input ngp-auto-hours",
+          "aria-label": T("arcAuto"),
+          value: String(list?.autoBackup?.intervalHours ?? 24),
+          disabled: busy !== "" || !enabled || list?.autoBackup?.enabled !== true,
+          onChange: (e) => void onAutoHours(Number(e.target.value))
+        }, [6, 12, 24, 48, 168].map((hrs) => h("option", { key: hrs, value: String(hrs) }, T("arcAutoEvery", { h: hrs })))));
+
+      const autoInfo = list?.autoBackup?.enabled === true ? h("div", { className: "ngp-arc-muted", "data-dsh-ngplus-auto-backup": "info" },
+        [
+          typeof list.autoBackup.nextAt === "number" ? T("arcAutoNext", { time: fmtTime(list.autoBackup.nextAt) }) : "",
+          typeof list.autoBackup.lastSuccessAt === "number" ? T("arcAutoLast", { time: fmtTime(list.autoBackup.lastSuccessAt) }) : "",
+          (list.autoBackup.failures ?? 0) > 0 ? T("arcAutoFailed", { n: list.autoBackup.failures }) : ""
+        ].filter((x) => x !== "").join(" · ")) : null;
 
       const noteBox = note === null ? null : h("div", { className: note.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, note.text);
 
@@ -1619,6 +1691,7 @@ window.__ModuleLoader__.load({
         header,
         coinstall,
         controls,
+        autoInfo,
         h("div", { className: "ngp-arc-muted" }, T("arcTransferHint")),
         noteBox,
         importBox,
@@ -1823,6 +1896,9 @@ window.__ModuleLoader__.load({
       const [tree, setTree] = useState(null);
       const [error, setError] = useState("");
       const [note, setNote] = useState("");
+      const [view, setView] = useState("lineage");
+      const [timeline, setTimeline] = useState(null);
+      const [tlError, setTlError] = useState("");
       const mountedRef = useRef(true);
       const anchorRef = useRef(null);
       const floatRef = useRef(null);
@@ -1863,7 +1939,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener("resize", place);
           window.removeEventListener("scroll", place, true);
         };
-      }, [open, tree, error, note, sid]);
+      }, [open, view, tree, timeline, error, tlError, note, sid]);
 
       useEffect(() => {
         if (!open) return;
@@ -1892,8 +1968,23 @@ window.__ModuleLoader__.load({
         setNote("");
         if (open) { setOpen(false); return; }
         setOpen(true);
+        setView("lineage");
         setTree(null);
+        setTimeline(null);
         void load();
+      };
+
+      const switchView = (next) => {
+        if (view === next) return;
+        setNote("");
+        setView(next);
+        if (next === "timeline") {
+          setTimeline(null);
+          void loadTimeline();
+        } else {
+          setTree(null);
+          void load();
+        }
       };
 
       const openNode = (node) => {
@@ -1954,8 +2045,57 @@ window.__ModuleLoader__.load({
           node.isCurrent ? h("span", { className: "ngp-badge ngp-badge--ok" }, T("lineageCurrent")) : null);
       });
 
+      const fmtDuration = (ms) => {
+        if (ms === null || ms === undefined) return "—";
+        if (ms < 1000) return `${ms} ms`;
+        if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+        return `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
+      };
+      const fmtCount = (n) => (typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("en-US") : "0");
+      const tlBody = (() => {
+        if (tlError !== "") {
+          return h("div", { className: "ngp-lin-status" },
+            h("span", { className: "ngp-note ngp-note--error" }, T("timelineFailed", { message: tlError })),
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", onClick: () => void loadTimeline() }, T("timelineRetry")));
+        }
+        if (timeline === null) return h("div", { className: "ngp-lin-status ngp-arc-muted" }, T("timelineLoading"));
+        const rowsTl = Array.isArray(timeline.turns) ? timeline.turns : [];
+        if (rowsTl.length === 0) return h("div", { className: "ngp-lin-status ngp-arc-muted" }, T("timelineEmpty"));
+        return h("div", { className: "ngp-tl-list" }, rowsTl.slice().reverse().map((row) => {
+          const files = row.changedFiles ?? { added: [], modified: [], deleted: [], total: 0 };
+          const marks = [
+            ...(files.added ?? []).map((rel) => `+ ${rel}`),
+            ...(files.modified ?? []).map((rel) => `~ ${rel}`),
+            ...(files.deleted ?? []).map((rel) => `- ${rel}`)
+          ];
+          const tokensLine = row.usageReported && row.tokens !== null ?
+            T("timelineTokens", { input: fmtCount(row.tokens.input), output: fmtCount(row.tokens.output) }) :
+            T("timelineNoUsage");
+          const extra = [];
+          if (row.usageReported && row.tokens !== null) {
+            if (row.tokens.cacheRead > 0 || row.tokens.reasoning > 0) extra.push(T("timelineTokensExtra", { read: fmtCount(row.tokens.cacheRead), reasoning: fmtCount(row.tokens.reasoning) }));
+            if (row.tokens.totalInconsistent) extra.push("Σ");
+          }
+          const rowsTitle = [
+            T("timelineTurn", { n: row.turn }),
+            row.usageReported && row.tokens !== null ? `${row.tokens.input} / ${row.tokens.output}` : T("timelineNoUsage"),
+            marks.join("  ")
+          ].filter(Boolean).join(" · ");
+          return h("div", { key: row.turn, className: "ngp-tl-row", title: rowsTitle, "data-dsh-ngplus-timeline-turn": String(row.turn) },
+            h("div", { className: "ngp-tl-head" },
+              h("span", { className: "ngp-tl-turn" }, T("timelineTurn", { n: row.turn })),
+              h("span", { className: "ngp-tl-dur" }, row.durationMs === null ? "—" : T("timelineDuration", { v: fmtDuration(row.durationMs) }))),
+            h("div", { className: row.usageReported ? "ngp-tl-tokens" : "ngp-tl-tokens ngp-tl-tokens--none" }, tokensLine),
+            extra.length > 0 ? h("div", { className: "ngp-tl-extra" }, extra.join(" · ")) : null,
+            h("div", { className: "ngp-tl-files" }, files.total > 0 ? T("timelineChanged", { n: files.total }) : T("timelineNoFiles")),
+            marks.length > 0 ? h("div", { className: "ngp-tl-marks" }, marks.slice(0, 4).join("  ") + (marks.length > 4 ? `  +${marks.length - 4}` : "")) : null);
+        }));
+      })();
+
       let body;
-      if (error !== "") {
+      if (view === "timeline") {
+        body = tlBody;
+      } else if (error !== "") {
         body = h("div", { className: "ngp-lin-status" },
           h("span", { className: "ngp-note ngp-note--error" }, T("lineageFailed", { message: error })),
           h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", onClick: () => void load() }, T("lineageRetry")));
@@ -1981,13 +2121,14 @@ window.__ModuleLoader__.load({
         open ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-float", style: { position: "fixed", zIndex: 1000, left: pos !== null ? pos.left : -9999, top: pos !== null ? pos.top : -9999 } },
           h("div", { className: "ngp-pop ngp-lineage", "data-dsh-ngplus-lineage-panel": "1" },
             h("div", { className: "ngp-lin-head" },
-              h("span", { className: "ngp-lin-title" }, h(LineageIcon), T("lineageTitle")),
+              h("span", { className: "ngp-lin-title" }, h(LineageIcon), T(view === "timeline" ? "timelineTab" : "lineageTitle")),
               h("span", { className: "ngp-arc-row" },
-                h("button", { type: "button", className: "ngp-tbtn", onClick: () => void load() }, T("lineageRefresh")),
+                h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-view-toggle": view === "timeline" ? "to-lineage" : "to-timeline", onClick: () => switchView(view === "timeline" ? "lineage" : "timeline") }, T(view === "timeline" ? "lineageTab" : "timelineTab")),
+                h("button", { type: "button", className: "ngp-tbtn", onClick: () => void (view === "timeline" ? loadTimeline() : load()) }, T("lineageRefresh")),
                 h("button", { type: "button", className: "ngp-tbtn", "aria-label": T("cancel"), onClick: () => { setOpen(false); setNote(""); } }, T("cancel")))),
             body,
             note !== "" ? h("div", { className: "ngp-note ngp-note--error" }, note) : null,
-            nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null))
+            view === "lineage" && nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null))
         : null);
     }
 
@@ -2158,6 +2299,16 @@ window.__ModuleLoader__.load({
             ".ngp-hbtn:focus-visible{outline:none;border-color:var(--ngp-accent);box-shadow:0 0 0 2px var(--ngp-accent-soft)}",
             ".ngp-hbtn--on{background:var(--ngp-accent-soft);color:var(--ngp-accent)}",
             ".ngp-lineage{width:340px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;align-items:stretch;gap:var(--ngp-gap-2)}",
+            ".ngp-tl-list{display:flex;flex-direction:column;gap:6px;min-width:0}",
+            ".ngp-tl-row{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);min-width:0}",
+            ".ngp-tl-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
+            ".ngp-tl-turn{font-size:var(--ngp-fs-sm);font-weight:600;color:var(--ngp-txt-1)}",
+            ".ngp-tl-dur{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);white-space:nowrap}",
+            ".ngp-tl-tokens{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-2);font-variant-numeric:tabular-nums}",
+            ".ngp-tl-tokens--none{color:var(--ngp-txt-3);font-style:italic}",
+            ".ngp-tl-extra{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);font-variant-numeric:tabular-nums}",
+            ".ngp-tl-files{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-2)}",
+            ".ngp-tl-marks{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
             ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
             ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
             ".ngp-lin-list{display:flex;flex-direction:column;gap:2px}",

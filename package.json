@@ -1,7 +1,7 @@
 {
   "name": "@xiaoyuyu6420/dsh-ngplus",
-  "version": "0.2.1",
-  "description": "二周目 NG+：DSH 的时光机插件。回退到任意提问之前（分叉新会话、原会话归档），可选按轮检查点还原工作区文件（认 .gitignore，不需要 git）；输入框旁附快捷菜单；本地存档（会话/设置/技能）可备份、校验、演练、只找回单条会话。NG+: a time-machine plugin for DeepSeek Harness — fork-rewind with per-turn file restore, a Quick menu, and local archives you can verify, drill and restore session by session.",
+  "version": "0.3.0",
+  "description": "二周目 NG+：DSH 的时光机插件。回退到任意提问之前（分叉新会话、原会话归档），可选按轮检查点还原工作区文件（认 .gitignore，不需要 git）；分叉图谱、归档治理；输入框旁附快捷菜单；本地存档（会话/设置/技能）可备份、校验、演练、只找回单条会话，支持换机 ZIP 导出导入、定时备份与离线 rescue。NG+: a time-machine plugin for DeepSeek Harness — fork-rewind with per-turn file restore, a branch graph and archive governance, a Quick menu, and local archives you can verify, drill, restore, export/import and back up on a schedule.",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -23,7 +23,9 @@
     "README.md",
     "README.en.md",
     "LICENSE",
-    "docs/INSTALL.md"
+    "docs/INSTALL.md",
+    "docs/RESCUE.md",
+    "scripts/rescue.mjs"
   ],
   "keywords": [
     "archive",
@@ -71,6 +73,7 @@
     "test:e2e": "node scripts/e2e-host.mjs",
     "test:e2e:turn": "node scripts/e2e-turn.mjs",
     "test:e2e:archive": "node scripts/e2e-archive.mjs",
+    "rescue": "node scripts/rescue.mjs",
     "verify": "node scripts/test-zip.mjs --strict && node scripts/test-host.mjs --strict && node scripts/check-client-static.mjs --strict && node scripts/check-runtime-contract.mjs && node scripts/e2e-host.mjs && node scripts/e2e-turn.mjs && node scripts/e2e-archive.mjs"
   },
   "dsh": {

@@ -1142,6 +1142,28 @@ function pickConfigNumber(parsed, key, positive = false) {
   return ok ? { [key]: v } : {};
 }
 
+// 0.3.0 M2：定时备份的纯决策函数（便于单测；不碰磁盘、不碰定时器）。
+const DEFAULT_AUTO_BACKUP_HOURS = 24;
+function autoBackupIntervalMs(cfg) {
+  const hours = typeof cfg?.autoBackupIntervalHours === "number" && Number.isFinite(cfg.autoBackupIntervalHours) && cfg.autoBackupIntervalHours > 0
+    ? cfg.autoBackupIntervalHours
+    : DEFAULT_AUTO_BACKUP_HOURS;
+  return Math.max(60_000, Math.round(hours * 60 * 60 * 1000));
+}
+/** 锚点为空 → 视为首次到期（立刻跑一次）；未到期 → 只算剩余等待；错过任意多个周期都只补跑一次，下一次从「现在」起算。 */
+function planBackupTick(anchor, now, intervalMs) {
+  const failures = Number.isInteger(anchor?.failures) && anchor.failures > 0 ? anchor.failures : 0;
+  const nextAt = typeof anchor?.nextAt === "number" && Number.isFinite(anchor.nextAt) ? anchor.nextAt : null;
+  if (nextAt !== null && now < nextAt) return { due: false, missed: 0, nextAt, delayMs: nextAt - now, failures };
+  const missed = nextAt === null ? 0 : Math.max(1, Math.floor((now - nextAt) / intervalMs));
+  return { due: true, missed, delayMs: 0, nextAt: now + intervalMs, failures };
+}
+/** 失败退避：5 分钟起、每次翻倍，封顶到正常间隔。 */
+function backupBackoffMs(failures, intervalMs) {
+  const exp = Math.min(Math.max((Number.isInteger(failures) ? failures : 1) - 1, 0), 10);
+  return Math.min(intervalMs, 5 * 60 * 1000 * 2 ** exp);
+}
+
 async function loadConfig() {
   try {
     const raw = await readFile(join(storageRoot(), "config.json"), "utf8");
@@ -1163,7 +1185,10 @@ async function loadConfig() {
       ...pickConfigNumber(parsed, "maxCheckpointSessions", true),
       ...pickConfigNumber(parsed, "maxCheckpointBytes"),
       ...pickConfigNumber(parsed, "recycleDays", true),
-      ...(typeof parsed.recycleAutoPurge === "boolean" ? { recycleAutoPurge: parsed.recycleAutoPurge } : {})
+      ...(typeof parsed.recycleAutoPurge === "boolean" ? { recycleAutoPurge: parsed.recycleAutoPurge } : {}),
+      ...(typeof parsed.autoBackupEnabled === "boolean" ? { autoBackupEnabled: parsed.autoBackupEnabled } : {}),
+      ...(typeof parsed.autoBackupIntervalHours === "number" && Number.isFinite(parsed.autoBackupIntervalHours) && parsed.autoBackupIntervalHours > 0
+        ? { autoBackupIntervalHours: parsed.autoBackupIntervalHours } : {})
     };
   } catch { return { enabled: true }; }
 }
@@ -1302,6 +1327,84 @@ function apply(ctx) {
     gitChains.set(sessionId, next.catch(() => void 0));
     return next;
   };
+  // ---- 0.3.0 M2：定时备份（只备份 NG+ 自有数据：检查点、存档、分叉映射、配置；用链式 setTimeout，不用 setInterval） ----
+  const scheduleFilePath = () => join(storageRoot(), "schedule.json");
+  const readSchedule = async () => {
+    try {
+      const parsed = JSON.parse(await readFile(scheduleFilePath(), "utf8"));
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch { return null; }
+  };
+  let backupTimer = null;
+  let backupDisposed = false;
+  let backupRunning = false;
+  const clearBackupTimer = () => {
+    if (backupTimer !== null) {
+      clearTimeout(backupTimer);
+      backupTimer = null;
+    }
+  };
+  const armBackupTimer = (delayMs) => {
+    clearBackupTimer();
+    if (backupDisposed) return;
+    const wait = Math.max(250, Math.min(Number.isFinite(delayMs) ? delayMs : DEFAULT_AUTO_BACKUP_HOURS * 3600_000, 0x7fffffff));
+    backupTimer = setTimeout(() => { backupTimer = null; void backupTick(); }, wait);
+    if (typeof backupTimer?.unref === "function") backupTimer.unref();
+  };
+  async function backupTick() {
+    if (backupDisposed || backupRunning) return;
+    const cfg = await config();
+    if (cfg.autoBackupEnabled !== true || cfg.archive === false) return;
+    const intervalMs = autoBackupIntervalMs(cfg);
+    const anchor = await readSchedule();
+    const now = Date.now();
+    const plan = planBackupTick(anchor, now, intervalMs);
+    if (!plan.due) {
+      armBackupTimer(plan.delayMs);
+      return;
+    }
+    backupRunning = true;
+    const lastSuccessAt = typeof anchor?.lastSuccessAt === "number" ? anchor.lastSuccessAt : null;
+    const next = { schema: 1, intervalMs, lastAttemptAt: now, lastSuccessAt, failures: 0, nextAt: plan.nextAt, lastError: null };
+    try {
+      const maxArchives = Number.isInteger(cfg.maxArchives) && cfg.maxArchives > 0 ? cfg.maxArchives : DEFAULT_MAX_ARCHIVES;
+      await createArchive("定时备份", maxArchives);
+      next.lastSuccessAt = Date.now();
+      next.lastAttemptAt = next.lastSuccessAt;
+      await writeAtomic(scheduleFilePath(), JSON.stringify(next));
+      if (plan.missed > 1) ctx.logger?.info?.(`[dsh-ngplus] scheduled backup caught up once (${plan.missed} cycles were missed, next run is one interval from now)`);
+    } catch (error) {
+      const failures = (Number.isInteger(anchor?.failures) && anchor.failures > 0 ? anchor.failures : 0) + 1;
+      const backoff = backupBackoffMs(failures, intervalMs);
+      const failedAt = Date.now();
+      next.lastAttemptAt = failedAt;
+      next.failures = failures;
+      next.nextAt = failedAt + backoff;
+      next.lastError = String(error?.message ?? error).slice(0, 200);
+      try { await writeAtomic(scheduleFilePath(), JSON.stringify(next)); } catch {}
+      if (failures === 1 || failures % 10 === 1) {
+        ctx.logger?.warn?.(`[dsh-ngplus] scheduled backup failed (${failures}x), retry in ${Math.round(backoff / 1000)}s: ${next.lastError}`);
+      }
+    } finally {
+      backupRunning = false;
+    }
+    if (backupDisposed) return;
+    const latest = await readSchedule();
+    const nextPlan = planBackupTick(latest, Date.now(), intervalMs);
+    armBackupTimer(nextPlan.due ? 1000 : nextPlan.delayMs);
+  }
+  ctx.effect(() => {
+    backupDisposed = false;
+    void config().then((cfg) => {
+      if (backupDisposed) return undefined;
+      if (cfg.autoBackupEnabled !== true || cfg.archive === false) return undefined;
+      return backupTick();
+    }).catch(() => undefined);
+    return () => {
+      backupDisposed = true;
+      clearBackupTimer();
+    };
+  }, "dsh-ngplus: scheduled backup");
 
   async function workspaceRootOf(sessionId) {
     const live = ctx.sessions.get(sessionId);
@@ -1562,7 +1665,35 @@ function apply(ctx) {
     async archiveList() {
       const cfg = await config();
       const manifests = await listArchiveManifests();
-      return { enabled: cfg.archive !== false, dir: archivesRoot(), archives: manifests.map(archiveSummary) };
+      const schedule = await readSchedule();
+      const autoBackup = {
+        enabled: cfg.autoBackupEnabled === true,
+        intervalHours: Math.round(autoBackupIntervalMs(cfg) / 3600_000),
+        nextAt: typeof schedule?.nextAt === "number" ? schedule.nextAt : null,
+        lastSuccessAt: typeof schedule?.lastSuccessAt === "number" ? schedule.lastSuccessAt : null,
+        failures: Number.isInteger(schedule?.failures) ? schedule.failures : 0
+      };
+      return { enabled: cfg.archive !== false, dir: archivesRoot(), archives: manifests.map(archiveSummary), autoBackup };
+    },
+    // 0.3.0 M2：定时备份开关与间隔（只写 config.json 的 autoBackup* 两个键）
+    async setAutoBackup(payload) {
+      const enabled = optionalBoolean(payload, "enabled");
+      if (enabled === undefined) throw new BadRequestError('缺少布尔字段 "enabled"');
+      let hours;
+      if (payload?.intervalHours !== undefined) {
+        const v = payload.intervalHours;
+        if (typeof v !== "number" || !Number.isFinite(v) || v < 1 || v > 24 * 30) throw new BadRequestError('"intervalHours" 需为 1–720 的数值');
+        hours = v;
+      }
+      const patch = { autoBackupEnabled: enabled };
+      if (hours !== undefined) patch.autoBackupIntervalHours = hours;
+      const cfg = await patchConfig(patch);
+      if (!enabled) clearBackupTimer();
+      else if (!backupDisposed) void backupTick();
+      return {
+        enabled: cfg.autoBackupEnabled === true,
+        intervalHours: Math.round(autoBackupIntervalMs(cfg) / 3600_000)
+      };
     },
     async archiveCreate(payload) {
       const cfg = await config();
@@ -1939,6 +2070,124 @@ function apply(ctx) {
         try { await rm(join(recycleRoot(), entry.name), { recursive: true, force: true }); removed += 1; } catch {}
       }
       return { removed };
+    },
+    // ---- 0.3.0 M7：时间线逐轮读数（只给 token / 耗时 / 改动文件；不算花费、不读价表） ----
+    // events 给轮次窗口与 token usage（assistant/message.data.usage，可多步累加）；检查点快照给每轮改动文件。
+    async timeline(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
+      const events = await eventsOf(sessionId);
+      const turnMap = new Map();
+      const ensure = (n) => {
+        if (!turnMap.has(n)) {
+          turnMap.set(n, {
+            turn: n, startSeq: null, endSeq: null, startedAt: null, endedAt: null, reason: null,
+            usageSteps: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0, totalInconsistent: false
+          });
+        }
+        return turnMap.get(n);
+      };
+      const finite = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+      for (const ev of Array.isArray(events) ? events : []) {
+        if (ev === null || typeof ev !== "object") continue;
+        const data = ev.data ?? {};
+        if (ev.type === "turn/start" && Number.isInteger(data.turn)) {
+          const row = ensure(data.turn);
+          if (row.startSeq === null && Number.isInteger(ev.seq)) row.startSeq = ev.seq;
+          if (row.startedAt === null && finite(ev.time) !== null) row.startedAt = ev.time;
+        } else if (ev.type === "turn/end" && Number.isInteger(data.turn)) {
+          const row = ensure(data.turn);
+          if (Number.isInteger(ev.seq)) row.endSeq = ev.seq;
+          if (finite(ev.time) !== null) row.endedAt = ev.time;
+          if (row.reason === null && typeof data.reason?.kind === "string") row.reason = data.reason.kind;
+        } else if (ev.type === "assistant/message" && Number.isInteger(data.turn)) {
+          const row = ensure(data.turn);
+          const usage = data.usage;
+          if (usage !== null && typeof usage === "object") {
+            const input = finite(usage.inputTokens);
+            const output = finite(usage.outputTokens);
+            const cacheRead = finite(usage.cacheReadTokens) ?? 0;
+            const cacheWrite = finite(usage.cacheWriteTokens) ?? 0;
+            const reasoning = finite(usage.reasoningTokens) ?? 0;
+            const total = finite(usage.totalTokens);
+            if (input !== null || output !== null || total !== null) {
+              row.usageSteps += 1;
+              row.input += input ?? 0;
+              row.output += output ?? 0;
+              row.cacheRead += cacheRead;
+              row.cacheWrite += cacheWrite;
+              row.reasoning += reasoning;
+              if (total !== null && input !== null && output !== null && total !== input + output) row.totalInconsistent = true;
+              row.total += total ?? ((input ?? 0) + (output ?? 0));
+            }
+          }
+        }
+      }
+      // 每轮改动文件：拿该会话检查点快照和上一份快照逐个文件比 sha
+      let changes = new Map();
+      const dir = join(storageRoot(), sessionId);
+      if (await pathExists(dir)) {
+        const liveStore = stores.get(sessionId);
+        const reader = liveStore ?? new CheckpointStore(dir, dir, { logger: ctx.logger });
+        await reader.loadBaseline();
+        await reader.loadTurns();
+        const snapshots = new Map();
+        if (reader.baseline !== undefined && reader.baseline !== null) snapshots.set(0, reader.baseline);
+        for (const cp of reader.turns.values()) snapshots.set(cp.turn, cp);
+        const sortedTurns = [...snapshots.keys()].filter((n) => n > 0).sort((a, b) => a - b);
+        const previousOf = (turn) => {
+          let best = snapshots.get(0);
+          for (const n of sortedTurns) if (n < turn && snapshots.has(n)) best = snapshots.get(n);
+          return best;
+        };
+        for (const turn of sortedTurns) {
+          const cp = snapshots.get(turn);
+          const prev = previousOf(turn);
+          const prevFiles = prev?.files ?? {};
+          const files = cp?.files ?? {};
+          const current = { added: [], modified: [], deleted: [] };
+          for (const [rel, file] of Object.entries(files)) {
+            const before = prevFiles[rel];
+            if (before === undefined) current.added.push(rel);
+            else if (before.sha !== file.sha) current.modified.push(rel);
+          }
+          for (const rel of Object.keys(prevFiles)) if (files[rel] === undefined) current.deleted.push(rel);
+          current.added.sort(); current.modified.sort(); current.deleted.sort();
+          changes.set(turn, current);
+        }
+      }
+      const turns = [...turnMap.values()].sort((a, b) => a.turn - b.turn).slice(-200).map((row) => {
+        const change = changes.get(row.turn);
+        const reported = row.usageSteps > 0;
+        return {
+          turn: row.turn,
+          startSeq: row.startSeq,
+          endSeq: row.endSeq,
+          startedAt: row.startedAt,
+          endedAt: row.endedAt,
+          durationMs: row.startedAt !== null && row.endedAt !== null && row.endedAt >= row.startedAt ? row.endedAt - row.startedAt : null,
+          reason: row.reason,
+          usageReported: reported,
+          usageSteps: row.usageSteps,
+          tokens: reported ? {
+            input: row.input,
+            output: row.output,
+            cacheRead: row.cacheRead,
+            cacheWrite: row.cacheWrite,
+            reasoning: row.reasoning,
+            total: row.total,
+            totalInconsistent: row.totalInconsistent
+          } : null,
+          hasCheckpoint: change !== undefined,
+          changedFiles: change === undefined ? { added: [], modified: [], deleted: [], total: 0 } : {
+            added: change.added,
+            modified: change.modified,
+            deleted: change.deleted,
+            total: change.added.length + change.modified.length + change.deleted.length
+          }
+        };
+      });
+      return { sessionId, turns, truncated: turnMap.size > turns.length, usageReported: turns.some((t) => t.usageReported) };
     }
   };
 
