@@ -97,5 +97,17 @@
   "arcDetailClose": "Close",
   "arcErrorPrefix": "Failed: ",
   "arcLoadFailed": "Could not read the archive status",
-  "arcCoinstall": "dsh-rewind is installed in the same profile: to avoid showing two identical rollback buttons, NG+ has paused its rewind and quick menu and will not record checkpoints. To use NG+, disable or uninstall dsh-rewind and restart; if you only need dsh-rewind, uninstall NG+."
+  "arcCoinstall": "dsh-rewind is installed in the same profile: to avoid showing two identical rollback buttons, NG+ has paused its rewind and quick menu and will not record checkpoints. To use NG+, disable or uninstall dsh-rewind and restart; if you only need dsh-rewind, uninstall NG+.",
+  "arcExport": "Export ZIP",
+  "arcExportBusy": "Packing…",
+  "arcExportDone": "Export download started — it contains NG+'s own data only",
+  "arcExportFailed": "Export failed: {message}",
+  "arcImport": "Import ZIP",
+  "arcImportBusy": "Reading…",
+  "arcImportPreview": "{files} files in this archive ({sessions} session checkpoints, {archives} backups, {size}): {willWrite} will be written, {skipped} already exist and will be skipped",
+  "arcImportConfirm": "Import",
+  "arcImportCancel": "Cancel",
+  "arcImportDone": "Import finished: {written} files written, {skipped} existing files skipped",
+  "arcImportFailed": "Import failed: {message}",
+  "arcTransferHint": "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files."
 }

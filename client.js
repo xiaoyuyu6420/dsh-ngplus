@@ -118,7 +118,19 @@ window.__ModuleLoader__.load({
       arcDetailClose: "收起",
       arcErrorPrefix: "操作失败：",
       arcLoadFailed: "读不到存档状态",
-      arcCoinstall: "检测到同一个 profile 里还装着 dsh-rewind：为避免出现两套一样的回退按钮，二周目的回退和快捷菜单已暂停，也不会重复写检查点。想用二周目，请在插件管理里停用或卸载 dsh-rewind 后重启；只用 dsh-rewind 的话，卸载二周目即可。"
+      arcCoinstall: "检测到同一个 profile 里还装着 dsh-rewind：为避免出现两套一样的回退按钮，二周目的回退和快捷菜单已暂停，也不会重复写检查点。想用二周目，请在插件管理里停用或卸载 dsh-rewind 后重启；只用 dsh-rewind 的话，卸载二周目即可。",
+      arcExport: "导出 ZIP",
+      arcExportBusy: "正在打包…",
+      arcExportDone: "已开始下载导出包，里面是二周目自己的数据",
+      arcExportFailed: "导出失败：{message}",
+      arcImport: "导入 ZIP",
+      arcImportBusy: "正在读取…",
+      arcImportPreview: "包里共 {files} 个文件（{sessions} 个会话检查点、{archives} 份存档，{size}）：将写入 {willWrite} 个，跳过已存在的 {skipped} 个",
+      arcImportConfirm: "确认导入",
+      arcImportCancel: "取消",
+      arcImportDone: "导入完成：写入 {written} 个文件，跳过 {skipped} 个已存在的文件",
+      arcImportFailed: "导入失败：{message}",
+      arcTransferHint: "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。",
     };
     const EN = {
       rollback: "Roll back here",
@@ -215,7 +227,19 @@ window.__ModuleLoader__.load({
       arcDetailClose: "Close",
       arcErrorPrefix: "Failed: ",
       arcLoadFailed: "Could not read the archive status",
-      arcCoinstall: "dsh-rewind is installed in the same profile: to avoid showing two identical rollback buttons, NG+ has paused its rewind and quick menu and will not record checkpoints. To use NG+, disable or uninstall dsh-rewind and restart; if you only need dsh-rewind, uninstall NG+."
+      arcCoinstall: "dsh-rewind is installed in the same profile: to avoid showing two identical rollback buttons, NG+ has paused its rewind and quick menu and will not record checkpoints. To use NG+, disable or uninstall dsh-rewind and restart; if you only need dsh-rewind, uninstall NG+.",
+      arcExport: "Export ZIP",
+      arcExportBusy: "Packing…",
+      arcExportDone: "Export download started — it contains NG+'s own data only",
+      arcExportFailed: "Export failed: {message}",
+      arcImport: "Import ZIP",
+      arcImportBusy: "Reading…",
+      arcImportPreview: "{files} files in this archive ({sessions} session checkpoints, {archives} backups, {size}): {willWrite} will be written, {skipped} already exist and will be skipped",
+      arcImportConfirm: "Import",
+      arcImportCancel: "Cancel",
+      arcImportDone: "Import finished: {written} files written, {skipped} existing files skipped",
+      arcImportFailed: "Import failed: {message}",
+      arcTransferHint: "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files.",
     };
 
     // ---- module-level state ----
@@ -1113,6 +1137,9 @@ window.__ModuleLoader__.load({
       const [note, setNote] = useState(null);
       const [confirmDelete, setConfirmDelete] = useState(null);
       const [confirmRestore, setConfirmRestore] = useState(null);
+      // 0.3.0 导出/导入：fileRef 指向隐藏的 <input type=file>；importPreview 是 dryRun 预览结果。
+      const fileRef = useRef(null);
+      const [importPreview, setImportPreview] = useState(null);
       // 校验/演练结果徽标:Map<archiveId, ok>;只在本次面板会话内保留,刷新列表后不持久化。
       const [badges, setBadges] = useState(() => new Map());
       const mountedRef = useRef(true);
@@ -1203,6 +1230,88 @@ window.__ModuleLoader__.load({
         if (r.ok) await refresh();
       };
 
+      const onExport = async () => {
+        if (busy !== "" || !enabled) return;
+        setBusy("export");
+        setNote(null);
+        setImportPreview(null);
+        try {
+          const res = await fetch("/dsh-ngplus/transfer/export", { method: "GET" });
+          if (!res.ok) {
+            let msg = `HTTP ${res.status}`;
+            try { const j = await res.json(); if (j?.error?.message) msg = j.error.message; } catch {}
+            throw new Error(msg);
+          }
+          const blob = await res.blob();
+          const cd = res.headers.get("content-disposition") ?? "";
+          const m = /filename="([^"]+)"/.exec(cd);
+          const name = m ? m[1] : "dsh-ngplus-export.zip";
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = name;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 60000);
+          if (mountedRef.current) setNote({ tone: "info", text: T("arcExportDone") });
+        } catch (error) {
+          if (mountedRef.current) setNote({ tone: "error", text: T("arcExportFailed", { message: error instanceof Error ? error.message : String(error) }) });
+        } finally {
+          if (mountedRef.current) setBusy("");
+        }
+      };
+      const onPickFile = () => {
+        if (busy !== "" || !enabled) return;
+        setNote(null);
+        setImportPreview(null);
+        const input = fileRef.current;
+        if (input) { input.value = ""; input.click(); }
+      };
+      const postImport = async (buf, dryRun) => {
+        const res = await fetch(`/dsh-ngplus/transfer/import?dryRun=${dryRun ? 1 : 0}`, {
+          method: "POST",
+          headers: { "content-type": "application/zip" },
+          body: buf
+        });
+        let body = null;
+        try { body = await res.json(); } catch {}
+        if (!res.ok || body?.ok !== true) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+        return body.value ?? {};
+      };
+      const onFileChosen = async (e) => {
+        const file = e?.target?.files?.[0];
+        if (!file || busy !== "") return;
+        setBusy("import-preview");
+        setNote(null);
+        setImportPreview(null);
+        try {
+          const summary = await postImport(await file.arrayBuffer(), true);
+          if (mountedRef.current) setImportPreview({ file, summary });
+        } catch (error) {
+          if (mountedRef.current) setNote({ tone: "error", text: T("arcImportFailed", { message: error instanceof Error ? error.message : String(error) }) });
+        } finally {
+          if (mountedRef.current) setBusy("");
+        }
+      };
+      const onImportConfirm = async () => {
+        const pending = importPreview;
+        if (pending === null || busy !== "") return;
+        setImportPreview(null);
+        setBusy("import");
+        setNote(null);
+        try {
+          const value = await postImport(await pending.file.arrayBuffer(), false);
+          if (mountedRef.current) setNote({ tone: "info", text: T("arcImportDone", { written: value.imported ?? value.willWrite ?? 0, skipped: value.skipped ?? 0 }) });
+          await refresh();
+        } catch (error) {
+          if (mountedRef.current) setNote({ tone: "error", text: T("arcImportFailed", { message: error instanceof Error ? error.message : String(error) }) });
+        } finally {
+          if (mountedRef.current) setBusy("");
+        }
+      };
+
       const header = h("div", { className: "ngp-arc-header" },
         h("div", { className: "ngp-arc-title" }, h("span", { className: "ngp-row__icon" }, h(ArchiveIcon)), T("arcTitle")),
         h("div", { className: "ngp-arc-muted" }, T("arcHint")),
@@ -1221,6 +1330,9 @@ window.__ModuleLoader__.load({
       const controls = h("div", { className: "ngp-arc-controls" },
         h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy !== "" || !enabled, onClick: () => void onBackup() }, busy === "backup" ? T("arcBusy") : T("arcBackup")),
         h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => { setNote(null); void refresh(); } }, T("arcRefresh")),
+        h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => void onExport() }, busy === "export" ? T("arcExportBusy") : T("arcExport")),
+        h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => onPickFile() }, busy === "import-preview" || busy === "import" ? T("arcImportBusy") : T("arcImport")),
+        h("input", { ref: fileRef, type: "file", accept: ".zip,application/zip", style: { display: "none" }, onChange: (e) => void onFileChosen(e) }),
         h("label", { className: "ngp-check ngp-check--muted" },
           h("input", { type: "checkbox", checked: enabled, disabled: busy !== "", onChange: (e) => void onToggle(e.target.checked) }),
           T("arcEnable")));
@@ -1232,6 +1344,20 @@ window.__ModuleLoader__.load({
         if (ok === undefined) return null;
         return h("span", { className: ok ? "ngp-badge ngp-badge--ok" : "ngp-badge ngp-badge--bad" }, ok ? T("arcBadgeOk") : T("arcBadgeBad"));
       };
+
+      const importBox = importPreview === null ? null : h("div", { className: "ngp-arc ngp-arc--detail" },
+        h("div", { className: "ngp-arc-label" }, importPreview.file.name),
+        h("div", { className: "ngp-arc-muted" }, T("arcImportPreview", {
+          files: importPreview.summary.files ?? 0,
+          sessions: (importPreview.summary.sessions ?? []).length,
+          archives: (importPreview.summary.archives ?? []).length,
+          size: fmtBytes(importPreview.summary.bytes),
+          willWrite: importPreview.summary.willWrite ?? 0,
+          skipped: importPreview.summary.skipped ?? 0
+        })),
+        h("div", { className: "ngp-arc-row ngp-arc-row--actions" },
+          h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy !== "", onClick: () => void onImportConfirm() }, T("arcImportConfirm")),
+          h("button", { type: "button", className: "ngp-tbtn", onClick: () => setImportPreview(null) }, T("arcImportCancel"))));
 
       const rows = archives.map((a) => {
         const deleting = confirmDelete === a.id;
@@ -1273,7 +1399,9 @@ window.__ModuleLoader__.load({
         header,
         coinstall,
         controls,
+        h("div", { className: "ngp-arc-muted" }, T("arcTransferHint")),
         noteBox,
+        importBox,
         archives.length === 0 && list !== null ? h("div", { className: "ngp-menu-empty" }, T("arcEmpty")) : null,
         rows.length > 0 ? h("div", { className: "ngp-arc-list" }, rows) : null,
         detailBox);

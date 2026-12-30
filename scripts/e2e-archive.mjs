@@ -263,6 +263,20 @@ async function pluginApi(base, cookie, method, payload, timeoutMs = 30_000) {
   return { status: response.status, json, text };
 }
 
+/** 导出/导入走 /dsh-ngplus/transfer（二进制 ZIP，不走 JSON API）。 */
+async function transferFetch(base, cookie, method, tail, body, timeoutMs = 60_000) {
+  const response = await fetch(`${base}/dsh-ngplus/transfer/${tail}`, {
+    method,
+    headers: { ...(cookie === "" ? {} : { cookie }), ...(body === undefined ? {} : { "content-type": "application/zip" }) },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  let json;
+  try { json = JSON.parse(buffer.toString("utf8")); } catch { /* binary / non-json */ }
+  return { status: response.status, headers: response.headers, buffer, json };
+}
+
 // ---------------------------------------------------------------------------
 // 夹具：在隔离 home 里造两条会话 + 设置 + 技能
 // ---------------------------------------------------------------------------
@@ -621,6 +635,100 @@ async function main() {
   check("C3 status.archives 反映保留份数上限（=2）",
     stC2.status === 200 && stC2.json?.value?.archives === 2,
     `HTTP ${stC2.status} body=${stC2.text.slice(0, 200)}`);
+
+  await stopBoot();
+
+  // =========================================================================
+  // D. 导出 / 导入 ZIP（0.3.0 M1）
+  // =========================================================================
+  console.log("\n—— D. 导出 / 导入 ZIP ——");
+  const homeD = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-arc-home-D-"));
+  homeDirs.push(homeD);
+  plantFixtures(homeD);
+  await installPlugin(homeD);
+
+  const bootD = await bootOnce(homeD, cli.bin);
+  const D = bootD;
+
+  const dCreate = await pluginApi(D.base, D.cookie, "archiveCreate", { label: "导出用" });
+  check("D1 导出前先建一份存档", dCreate.status === 200, `HTTP ${dCreate.status} body=${dCreate.text.slice(0, 200)}`);
+  const dArchiveId = dCreate.json?.value?.id;
+
+  const dExport = await transferFetch(D.base, D.cookie, "GET", "export");
+  const dIsZip = dExport.buffer.length > 22 && dExport.buffer[0] === 0x50 && dExport.buffer[1] === 0x4b;
+  check(
+    "D2 GET /dsh-ngplus/transfer/export 返回 ZIP 附件",
+    dExport.status === 200 && /application\/zip/.test(dExport.headers.get("content-type") ?? "")
+      && /attachment; filename="dsh-ngplus-export-\d{14}\.zip"/.test(dExport.headers.get("content-disposition") ?? "")
+      && dIsZip,
+    `HTTP ${dExport.status} type=${dExport.headers.get("content-type")} cd=${dExport.headers.get("content-disposition")} bytes=${dExport.buffer.length}`,
+  );
+
+  // 系统 unzip 能用它（macOS/Linux 自带；没有就跳过这一条，不算失败）
+  const zipPath = path.join(homeD, "ngplus-export.zip");
+  fs.writeFileSync(zipPath, dExport.buffer);
+  const unzipCheck = run("unzip", ["-t", zipPath]);
+  if (unzipCheck.error?.code === "ENOENT") {
+    warn("D3 系统没有 unzip，跳过「第三方工具可读」检查");
+  } else {
+    check("D3 系统 unzip -t 能完整校验导出包", unzipCheck.ok, tail(unzipCheck.stdout + unzipCheck.stderr, 8));
+  }
+
+  // 同一 home 再导一次：全部已存在 → 跳过、不覆盖
+  const dPreviewSame = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=1", dExport.buffer);
+  check(
+    "D4 dryRun 预览：willWrite=0、skipped=files（不覆盖已有文件）",
+    dPreviewSame.status === 200 && dPreviewSame.json?.value?.dryRun === true
+      && dPreviewSame.json.value.willWrite === 0
+      && dPreviewSame.json.value.skipped === dPreviewSame.json.value.files
+      && dPreviewSame.json.value.files > 0,
+    `HTTP ${dPreviewSame.status} body=${dPreviewSame.buffer.toString("utf8").slice(0, 240)}`,
+  );
+
+  // 清空二周目自己的存储（模拟新机器）后再导入：先 dryRun 全可写，再确认导入
+  const storageD = path.join(homeD, "storages", "dsh-ngplus");
+  fs.rmSync(storageD, { recursive: true, force: true });
+
+  const dPreviewFresh = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=1", dExport.buffer);
+  const freshWill = dPreviewFresh.json?.value?.willWrite;
+  const freshFiles = dPreviewFresh.json?.value?.files;
+  check(
+    "D5 清空存储后 dryRun：全部可写，且预览不落盘",
+    dPreviewFresh.status === 200 && freshWill === freshFiles && freshFiles > 0
+      && !fs.existsSync(path.join(storageD, "archives")),
+    `HTTP ${dPreviewFresh.status} body=${dPreviewFresh.buffer.toString("utf8").slice(0, 240)}`,
+  );
+
+  const dImport = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=0", dExport.buffer);
+  check(
+    "D6 确认导入：写入文件数等于预览 willWrite",
+    dImport.status === 200 && dImport.json?.value?.imported === freshWill,
+    `HTTP ${dImport.status} body=${dImport.buffer.toString("utf8").slice(0, 240)}`,
+  );
+
+  const dList = await pluginApi(D.base, D.cookie, "archiveList", {});
+  const dIds = (dList.json?.value?.archives ?? []).map((x) => x.id);
+  check(
+    "D7 导入后存档列表恢复出原存档",
+    dList.status === 200 && dIds.includes(dArchiveId),
+    `ids=${JSON.stringify(dIds)} expected=${dArchiveId}`,
+  );
+
+  const dVerify = await pluginApi(D.base, D.cookie, "archiveVerify", { id: dArchiveId });
+  check(
+    "D8 导入后的存档逐文件校验通过",
+    dVerify.status === 200 && dVerify.json?.value?.ok === true && dVerify.json.value.files > 0,
+    `HTTP ${dVerify.status} body=${dVerify.text.slice(0, 240)}`,
+  );
+
+  // 坏包：截断的 ZIP 必须 400，且不能写任何东西
+  fs.rmSync(storageD, { recursive: true, force: true });
+  const dBad = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=0", dExport.buffer.subarray(0, Math.floor(dExport.buffer.length / 2)));
+  check(
+    "D9 截断的 ZIP 被 400 拒绝且不落盘",
+    dBad.status === 400 && dBad.json?.ok === false && !fs.existsSync(path.join(storageD, "archives")),
+    `HTTP ${dBad.status} body=${dBad.buffer.toString("utf8").slice(0, 200)}`,
+  );
 
   await stopBoot();
 

@@ -210,3 +210,15 @@ dsh-backup 是 MIT、自有仓库，功能面齐全但体量大（41 万行含�
 按风险从低到高、按依赖排序执行，每个里程碑两端全门禁：
 M4 分叉映射落盘 → M5 图谱视图 + 头部入口 → M8 回退前 diff 预览 → M6 归档治理 v1（枚举 / 恢复 / 删除 / 回收站 / 搜索）→ M7 时间线逐轮读数（若保留，仅 token + 耗时 + 改动文件）→ M9 失败回合救援（0.5 前置）→ M1 ZIP 导出/导入 → M2 定时备份 → M3 rescue 脚本。
 每批完成即汇报；改动只在新分支/worktree 上做，过门禁后合 main。
+
+### 11.5 0.3.0 里程碑进度
+
+- [x] **M1 导出/导入 ZIP**（2026-12-30）：`lib/zip.js`（零依赖 STORE 写 / STORE+DEFLATE 读、CRC32、条目名/符号链接/zip bomb 边界）；`/dsh-ngplus/transfer/export|import` 二进制路由；清单 `ngplus-export.json` 带逐文件 sha256；导入先 dryRun 预览、同名跳过不覆盖、清单外/篡改/截断整包拒绝不落盘、已有 `lineage.json` 按 child 合并；客户端存档面板加导出/导入按钮与预览确认条；`locale/*.json` 同步。门禁：host 单测 32/32、client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 22/22、e2e-archive 48/48（含 D 段 9 项），两端一致。设计记录见 [m1-export-import.md](m1-export-import.md)。
+- [ ] M4 分叉映射落盘
+- [ ] M5 图谱视图 + 头部入口
+- [ ] M8 回退前 diff 预览
+- [ ] M6 归档治理 v1
+- [ ] M7 时间线逐轮读数（仅 token + 耗时 + 改动文件）
+- [ ] M9 失败回合救援（0.5 前置）
+- [ ] M2 定时备份
+- [ ] M3 rescue 脚本

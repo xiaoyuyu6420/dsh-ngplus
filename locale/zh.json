@@ -97,5 +97,17 @@
   "arcDetailClose": "收起",
   "arcErrorPrefix": "操作失败：",
   "arcLoadFailed": "读不到存档状态",
-  "arcCoinstall": "检测到同一个 profile 里还装着 dsh-rewind：为避免出现两套一样的回退按钮，二周目的回退和快捷菜单已暂停，也不会重复写检查点。想用二周目，请在插件管理里停用或卸载 dsh-rewind 后重启；只用 dsh-rewind 的话，卸载二周目即可。"
+  "arcCoinstall": "检测到同一个 profile 里还装着 dsh-rewind：为避免出现两套一样的回退按钮，二周目的回退和快捷菜单已暂停，也不会重复写检查点。想用二周目，请在插件管理里停用或卸载 dsh-rewind 后重启；只用 dsh-rewind 的话，卸载二周目即可。",
+  "arcExport": "导出 ZIP",
+  "arcExportBusy": "正在打包…",
+  "arcExportDone": "已开始下载导出包，里面是二周目自己的数据",
+  "arcExportFailed": "导出失败：{message}",
+  "arcImport": "导入 ZIP",
+  "arcImportBusy": "正在读取…",
+  "arcImportPreview": "包里共 {files} 个文件（{sessions} 个会话检查点、{archives} 份存档，{size}）：将写入 {willWrite} 个，跳过已存在的 {skipped} 个",
+  "arcImportConfirm": "确认导入",
+  "arcImportCancel": "取消",
+  "arcImportDone": "导入完成：写入 {written} 个文件，跳过 {skipped} 个已存在的文件",
+  "arcImportFailed": "导入失败：{message}",
+  "arcTransferHint": "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。"
 }

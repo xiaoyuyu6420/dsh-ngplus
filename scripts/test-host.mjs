@@ -267,6 +267,28 @@ function createMockContext({ sessionPersistence } = {}) {
       try { json = res.body === "" ? undefined : JSON.parse(res.body); } catch { /* non-json */ }
       return { status: res.statusCode, headers: res.headers, body: res.body, json };
     },
+    transferRoute() {
+      const route = routes.find((r) => r.kind === "prefix" && r.path === "/dsh-ngplus/transfer");
+      assert.ok(route, `未注册 prefix 路由 /dsh-ngplus/transfer；已注册路由=${JSON.stringify(routes.map((r) => ({ kind: r.kind, path: r.path })))}`);
+      return route;
+    },
+    /** 驱动 /dsh-ngplus/transfer 路由：body 可以是 Buffer（导入 ZIP）或空。 */
+    async transfer(method, tail, body, opts = {}) {
+      const route = this.transferRoute();
+      const buf = body === undefined || body === null ? Buffer.alloc(0) : (Buffer.isBuffer(body) ? body : Buffer.from(body));
+      const chunks = buf.length === 0 ? [] : [buf];
+      const req = {
+        method,
+        url: opts.url ?? `/dsh-ngplus/transfer/${tail}`,
+        headers: opts.headers ?? {},
+        async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; },
+      };
+      const res = makeRes();
+      await route.handler(req, res, opts.peer === undefined ? DEFAULT_PEER : opts.peer);
+      let json;
+      try { json = res.body === "" ? undefined : JSON.parse(res.body); } catch { /* binary or non-json */ }
+      return { status: res.statusCode, headers: res.headers, body: res.body, buffer: res.buffer, json };
+    },
     warnings() { return logs.filter((entry) => entry.level === "warn").map((entry) => entry.message); },
   };
   return mock;
@@ -287,10 +309,11 @@ function makeReq({ method, url, body = "", headers = {} }) {
 }
 
 function makeRes() {
+  const chunks = [];
+  const push = (chunk) => { if (chunk !== undefined) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))); };
   const res = {
     statusCode: 200,
     headers: {},
-    body: "",
     finished: false,
     setHeader(name, value) { res.headers[name.toLowerCase()] = value; },
     getHeader(name) { return res.headers[name.toLowerCase()]; },
@@ -298,11 +321,10 @@ function makeRes() {
       res.statusCode = status;
       for (const [k, v] of Object.entries(headers ?? {})) res.setHeader(k, v);
     },
-    write(chunk) { res.body += String(chunk); },
-    end(chunk) {
-      if (chunk !== undefined) res.body += String(chunk);
-      res.finished = true;
-    },
+    write(chunk) { push(chunk); },
+    end(chunk) { push(chunk); res.finished = true; },
+    get buffer() { return Buffer.concat(chunks); },
+    get body() { return Buffer.concat(chunks).toString("utf8"); },
   };
   return res;
 }
@@ -1381,6 +1403,150 @@ defineCase("同装检测: profile 里只有二周目时照常跟踪（不误伤�
   await waitFor(() => existsSync(join(env.home, "storages", "dsh-ngplus", "s-solo", "baseline.json")), "baseline 建立");
   const cps = await mock.api("checkpoints", { sessionId: "s-solo" });
   assert.equal(cps.json.value.tracking, true);
+});
+
+defineCase("导出/导入: ZIP 往返（导出 → 新 home 预览 → 导入），已有文件跳过不覆盖", async (env) => {
+  await seedArchiveFixture(env);
+  const storage = join(env.home, "storages", "dsh-ngplus");
+  // 一个会话检查点目录（导出包应包含它）
+  await mkdir(join(storage, "sess-ckpt", "blobs"), { recursive: true });
+  await writeFile(join(storage, "sess-ckpt", "blobs", "abc"), "checkpoint-blob-data");
+  await writeFile(join(storage, "sess-ckpt", "baseline.json"), JSON.stringify({ files: {} }));
+  await env.writeConfig({ archive: true, marker: "roundtrip" });
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", { label: "导出用" });
+  assert.equal(created.status, 200, await dumpApi("create", created));
+
+  const exported = await mock.transfer("GET", "export");
+  assert.equal(exported.status, 200, `HTTP ${exported.status} body=${exported.body.slice(0, 200)}`);
+  assert.equal(exported.headers["content-type"], "application/zip");
+  assert.match(exported.headers["content-disposition"], /^attachment; filename="dsh-ngplus-export-\d{14}\.zip"$/);
+  assert.equal(exported.buffer.subarray(0, 2).toString("latin1"), "PK");
+  const zip = exported.buffer;
+
+  // 换一个干净的 home（新机器）：只改 DSH_HOME，把原 storage 先移走
+  const freshRoot = await mkdtemp(join(tmpdir(), "dsh-ngplus-unit-fresh-"));
+  const freshHome = join(freshRoot, "dsh-home");
+  await mkdir(freshHome, { recursive: true });
+  process.env.DSH_HOME = freshHome;
+  const { mock: fresh } = await env.start();
+
+  const preview = await fresh.transfer("POST", "import?dryRun=1", zip);
+  assert.equal(preview.status, 200, `HTTP ${preview.status} body=${preview.body.slice(0, 200)}`);
+  const pv = preview.json.value;
+  assert.equal(pv.dryRun, true);
+  assert.equal(pv.willWrite, pv.files, `预览应全部可写：${JSON.stringify(pv)}`);
+  assert.equal(pv.skipped, 0);
+  assert.ok((pv.archives ?? []).includes(created.json.value.id), `archives=${JSON.stringify(pv.archives)}`);
+  assert.ok((pv.sessions ?? []).includes("sess-ckpt"), `sessions=${JSON.stringify(pv.sessions)}`);
+  // 预览不落盘
+  assert.equal(existsSync(join(freshHome, "storages", "dsh-ngplus", "sess-ckpt", "baseline.json")), false);
+
+  const applied = await fresh.transfer("POST", "import?dryRun=0", zip);
+  assert.equal(applied.status, 200, `HTTP ${applied.status} body=${applied.body.slice(0, 200)}`);
+  assert.equal(applied.json.value.imported, pv.files);
+  assert.equal(await readFile(join(freshHome, "storages", "dsh-ngplus", "sess-ckpt", "blobs", "abc"), "utf8"), "checkpoint-blob-data");
+  assert.equal(await readFile(join(freshHome, "storages", "dsh-ngplus", "archives", created.json.value.id, "files", "skills", "foo", "SKILL.md"), "utf8"), "# foo\n");
+  assert.equal(JSON.parse(await readFile(join(freshHome, "storages", "dsh-ngplus", "config.json"), "utf8")).marker, "roundtrip", "config.json 应随包导出并写入新 home");
+
+  // 再导入一次：同名文件全部跳过，不覆盖
+  await writeFile(join(freshHome, "storages", "dsh-ngplus", "config.json"), JSON.stringify({ archive: true, custom: "keep-me" }));
+  const again = await fresh.transfer("POST", "import?dryRun=0", zip);
+  assert.equal(again.status, 200, `HTTP ${again.status} body=${again.body.slice(0, 200)}`);
+  assert.equal(again.json.value.imported, 0, `二次导入不应写入：${JSON.stringify(again.json.value)}`);
+  assert.equal(again.json.value.skipped > 0, true);
+  const cfgAfter = JSON.parse(await readFile(join(freshHome, "storages", "dsh-ngplus", "config.json"), "utf8"));
+  assert.equal(cfgAfter.custom, "keep-me", "已有 config.json 不被覆盖");
+  await rm(freshRoot, { recursive: true, force: true });
+});
+
+defineCase("导出/导入: 篡改条目、截断、越界路径、清单外文件、伪装扩展名都整包拒绝且不落盘", async (env) => {
+  const zipMod = await import(pathToFileURL(join(REPO, "lib", "zip.js")).href);
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  await mock.api("archiveCreate", { label: "好包" });
+  const good = (await mock.transfer("GET", "export")).buffer;
+
+  // 1) 截断
+  const truncated = await mock.transfer("POST", "import?dryRun=0", good.subarray(0, Math.floor(good.length / 2)));
+  assert.equal(truncated.status, 400, `截断包应 400，实际 HTTP ${truncated.status}`);
+  assert.match(truncated.json.error.message, /ZIP|截断|目录/);
+
+  // 2) 非 ZIP
+  const notZip = await mock.transfer("POST", "import?dryRun=0", Buffer.from("hello world, not a zip"));
+  assert.equal(notZip.status, 400);
+
+  // 3) 空请求体
+  const empty = await mock.transfer("POST", "import?dryRun=0", Buffer.alloc(0));
+  assert.equal(empty.status, 400);
+
+  // 4) 清单内文件的字节被改（CRC 仍自洽）→ sha256 与清单不符
+  const map = zipMod.readZip(good);
+  const manifest = JSON.parse(map.get("ngplus-export.json").data.toString("utf8"));
+  const victim = manifest.entries[0].path;
+  const tamperedEntries = [];
+  for (const [name, item] of map) {
+    tamperedEntries.push({ name, data: name === victim ? Buffer.concat([item.data, Buffer.from("X")]) : item.data });
+  }
+  const tampered = zipMod.buildZip(tamperedEntries);
+  const tRes = await mock.transfer("POST", "import?dryRun=0", tampered);
+  assert.equal(tRes.status, 400, `篡改包应 400：${tRes.body.slice(0, 160)}`);
+  assert.match(tRes.json.error.message, /校验和不符|大小与清单不符/);
+
+  // 5) 越界路径条目（清单 + zip 里都写 ../../escape.txt）
+  const evilManifest = JSON.parse(JSON.stringify(manifest));
+  evilManifest.entries.push({ path: "archives/../../../../escape.txt", size: 4, sha256: zipMod.crc32 ? "0".repeat(64) : "" });
+  // 直接构造一个含 ../ 条目的 zip（buildZip 自己会拒绝，所以手工拼一个）
+  const evilZip = (() => {
+    const name = "../escape.txt";
+    const data = Buffer.from("evil");
+    const crc = zipMod.crc32(data);
+    const nb = Buffer.from(name, "utf8");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nb.length, 26);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(0x0800, 8); cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24); cd.writeUInt16LE(nb.length, 28);
+    const cdOff = local.length + nb.length + data.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cd.length + nb.length, 12); eocd.writeUInt32LE(cdOff, 16);
+    return Buffer.concat([local, nb, data, cd, nb, eocd]);
+  })();
+  const eRes = await mock.transfer("POST", "import?dryRun=0", evilZip);
+  assert.equal(eRes.status, 400, `越界路径应 400：${eRes.body.slice(0, 160)}`);
+  assert.match(eRes.json.error.message, /不安全|缺少/);
+  assert.equal(existsSync(join(env.root, "escape.txt")), false);
+  assert.equal(existsSync(join(env.home, "escape.txt")), false);
+
+  // 6) 清单外文件（在合规包里偷偷加一个文件）→ 拒绝
+  const extraEntries = [...map].map(([name, item]) => ({ name, data: item.data }));
+  extraEntries.push({ name: "sessions/x/y.jsonl", data: Buffer.from("{}") });
+  const extraZip = zipMod.buildZip(extraEntries);
+  const xRes = await mock.transfer("POST", "import?dryRun=1", extraZip);
+  assert.equal(xRes.status, 400);
+  assert.match(xRes.json.error.message, /清单之外/);
+});
+
+defineCase("导出/导入: 模块关闭时 400；方法不对 405；无 peer 503", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ archive: false });
+  const { mock } = await env.start();
+
+  const expOff = await mock.transfer("GET", "export");
+  assert.equal(expOff.status, 400, `关闭时导出应 400：${expOff.body.slice(0, 120)}`);
+  const impOff = await mock.transfer("POST", "import?dryRun=1", Buffer.from("x"));
+  assert.equal(impOff.status, 400);
+
+  const postExport = await mock.transfer("POST", "export");
+  assert.equal(postExport.status, 405);
+  const getImport = await mock.transfer("GET", "import");
+  assert.equal(getImport.status, 405);
+  const unknown = await mock.transfer("GET", "nope");
+  assert.equal(unknown.status, 404);
+  const noPeer = await mock.transfer("GET", "export", undefined, { peer: null });
+  assert.equal(noPeer.status, 503);
 });
 
 // ---------------------------------------------------------------------------

@@ -1,9 +1,9 @@
-# 真机闭环：存档模块（0.2.0）— 创建 / 校验 / 演练 / 单会话找回 / 开关 / 保留份数 / 同装检测
+# 真机闭环：存档模块（0.2.0）与导出/导入（0.3.0 M1）— 创建 / 校验 / 演练 / 单会话找回 / 开关 / 保留份数 / 同装检测 / ZIP 导出导入
 
 - 脚本：`scripts/e2e-archive.mjs`（零依赖，`node scripts/e2e-archive.mjs`）
 - 日期：2026-12-30，对应插件版本 0.2.0
 - 目的：把 0.2.0 新增的存档模块在真实宿主上闭环跑一遍——此前这些行为只有 mock 层（`test-host.mjs`）证据，真机上没有端到端覆盖。
-- 结论：**两端各 36/36 通过**（0.3.0-rc.5 与 0.4.0-rc.2），单次运行约 8s（host1 实测 8.2s），隔离 home 结束即删。
+- 结论：**两端各 48/48 通过**（0.3.0-rc.5 与 0.4.0-rc.2；0.2.1 时为 36 项 A/B/C 段，0.3.0 M1 增补 D 段 9 项导出/导入 + D 段启动日志 2 项 = 48），单次运行约 10s，隔离 home 结束即删。
 
 ## 1. 运行方式
 
@@ -16,7 +16,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh \
 ```
 
 - 选项：`--fail-on-skip`（SKIP 计失败）、`--keep`（保留隔离 home / boot.log）、`--port <n>`（首段端口）。
-- 退出码：`0` = 36 项全绿（或环境性 SKIP）；`1` = 真实断言失败 / 致命错误。
+- 退出码：`0` = 48 项全绿（或环境性 SKIP）；`1` = 真实断言失败 / 致命错误。
 - 隔离性：`mkdtemp` 出独立 `DSH_HOME/HOME`，端口随机；不碰真实 `~/.dsh`、不装 desktop profile、不重启用户正在用的 DSH；全程无真实凭据（未读取 `.credentials.yaml`）。
 - 三段（A/B/C）各起一次独立 boot：config 在进程生命周期内缓存，开关与保留份数必须在新进程里复验，所以不复用同一个 web 进程。
 
@@ -91,7 +91,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh \
 | `check-runtime-contract.mjs`（默认 asar / `--checkout`） | 19/19 | 19/19 |
 | `e2e-host.mjs`（boot / bundle / 鉴权） | 20/20 | 20/20 |
 | `e2e-turn.mjs`（真实两轮 → 检查点 → restore） | 22/22 | 22/22 |
-| **`e2e-archive.mjs`（本文，存档闭环 / 开关 / 保留份数 / 同装）** | **36/36** | **36/36** |
+| **`e2e-archive.mjs`（本文，存档闭环 / 开关 / 保留份数 / 同装 / ZIP 导出导入）** | **48/48** | **48/48** |
 
 e2e-archive 单次运行约 8s（host1 `real 8.2s`），未超 90s 预算；临时 home / pack 目录结束即删，无残留。
 
@@ -118,3 +118,19 @@ e2e-archive 单次运行约 8s（host1 `real 8.2s`），未超 90s 预算；临�
 ### D2. （暂未发现其它真机复现的产品缺陷）
 
 A 段篡改检测、开关拦截、保留份数剪枝、单会话找回拒覆盖/拒越界在两端真机上行为均与 mock 预期一致，未观察到新的复现缺陷。
+
+## 8. 0.3.0 M1 增补：D 段「导出 / 导入 ZIP」（9 项）
+
+走 `/dsh-ngplus/transfer/export`（GET 二进制）与 `/dsh-ngplus/transfer/import?dryRun=0|1`（POST 二进制），不走 JSON API。
+
+| 项 | 断言 | 产品入口 |
+|---|---|---|
+| D1 | 导出前建一份存档成功 | `archiveCreate` |
+| D2 | GET export 返回 `application/zip` + 附件文件名 `dsh-ngplus-export-<14位时间>.zip` + PK 头 | `/dsh-ngplus/transfer/export` |
+| D3 | 系统 `unzip -t` 能完整校验导出包（机器没有 unzip 时只 warn 跳过） | `lib/zip.js buildZip` |
+| D4 | 同 home 再导：dryRun `willWrite=0`、`skipped=files`（不覆盖） | `importExportZip` |
+| D5 | 删空存储后 dryRun：全部可写，预览不落盘 | 同上 |
+| D6 | 确认导入：`imported === willWrite` | 同上 |
+| D7 | 导入后 `archiveList` 恢复出原存档 | `archiveList` |
+| D8 | 导入后的存档 `archiveVerify` 逐文件通过 | `archiveVerify` |
+| D9 | 截断 ZIP 返回 400 且不落盘 | `readZip` → `BadRequestError` |

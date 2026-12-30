@@ -11,6 +11,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
+import { buildZip, readZip, isSafeZipEntryName, ZipError } from "./lib/zip.js";
 
 const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
@@ -668,6 +669,209 @@ async function deleteArchive(id) {
   return { ok: true, id };
 }
 
+// ---- 0.3.0 导出 / 导入（ZIP，只收二周目自有数据） ----
+// 包内容：ngplus-export.json（清单，逐文件 sha256）、config.json、lineage.json（若存在）、
+// archives/**、各会话检查点目录 <sessionId>/**。不含宿主会话日志，也不含导出目录自身。
+const EXPORT_SCHEMA = 1;
+const EXPORT_KIND = "ngplus-export";
+const EXPORT_MANIFEST = "ngplus-export.json";
+const MAX_TRANSFER_BYTES = 256 * 1024 * 1024;
+const EXPORT_ROOT_FILES = ["config.json", "lineage.json"];
+const EXPORT_RESERVED = new Set(["archives", "exports"]);
+
+function exportEntryAllowed(rel) {
+  if (!isSafeZipEntryName(rel)) return false;
+  const parts = rel.split("/");
+  if (parts.length === 1) return EXPORT_ROOT_FILES.includes(rel);
+  if (parts[0] === "archives") return parts.length >= 3 && archiveIdIsValid(parts[1]);
+  if (EXPORT_RESERVED.has(parts[0]) || parts[0].startsWith(".")) return false;
+  return isSafeStorageSegment(parts[0]);
+}
+
+/** 收集二周目自有数据文件（相对存储根路径）。符号链接与 *.tmp 跳过。 */
+async function collectStorageFiles() {
+  const root = storageRoot();
+  const files = [];
+  let total = 0;
+  const addFile = async (abs, rel) => {
+    const info = await stat(abs);
+    if (!info.isFile()) return;
+    if (info.size > MAX_TRANSFER_BYTES) throw new BadRequestError(`单文件过大，无法写入导出包：${rel}`);
+    if (total + info.size > MAX_TRANSFER_BYTES) {
+      throw new BadRequestError(`二周目数据超过导出上限（${Math.floor(MAX_TRANSFER_BYTES / 1048576)} MiB），请先清理旧存档或检查点`);
+    }
+    total += info.size;
+    files.push({ rel, abs, size: info.size, mtimeMs: info.mtimeMs });
+  };
+  for (const name of EXPORT_ROOT_FILES) {
+    const abs = join(root, name);
+    try { await addFile(abs, name); } catch (error) { if (error instanceof BadRequestError) throw error; }
+  }
+  const walk = async (dir, relBase) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const rel = `${relBase}/${entry.name}`;
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(abs, rel);
+      else if (entry.isFile() && !entry.name.endsWith(".tmp")) await addFile(abs, rel);
+    }
+  };
+  await walk(archivesRoot(), "archives");
+  let top;
+  try { top = await readdir(root, { withFileTypes: true }); } catch { top = []; }
+  for (const entry of top) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (entry.name === "archives" || entry.name.startsWith(".") || !isSafeStorageSegment(entry.name)) continue;
+    await walk(join(root, entry.name), entry.name);
+  }
+  return files;
+}
+
+async function buildExportZip() {
+  const files = await collectStorageFiles();
+  const entries = [];
+  const manifestEntries = [];
+  for (const file of files) {
+    const data = await readFile(file.abs);
+    if (!exportEntryAllowed(file.rel)) continue;
+    entries.push({ name: file.rel, data, mtimeMs: file.mtimeMs });
+    manifestEntries.push({ path: file.rel, size: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+  }
+  const manifest = { schema: EXPORT_SCHEMA, kind: EXPORT_KIND, plugin: SELF_NAME, createdAt: Date.now(), entries: manifestEntries };
+  entries.push({ name: EXPORT_MANIFEST, data: Buffer.from(JSON.stringify(manifest)), mtimeMs: manifest.createdAt });
+  let buffer;
+  try { buffer = buildZip(entries); } catch (error) {
+    if (error instanceof ZipError) throw new BadRequestError(error.message);
+    throw error;
+  }
+  return { buffer, manifest, files: manifestEntries.length, bytes: manifestEntries.reduce((sum, e) => sum + e.size, 0) };
+}
+
+/**
+ * 校验并导入导出包。不覆盖已有文件（同名跳过）；清单/哈希/CRC 任一不符整包拒绝，不落任何字节；
+ * 写盘中途失败会把本次已写入的文件清掉。lineage.json 例外：已有映射时按 child 去重合并，不丢现有边。
+ */
+async function importExportZip(buffer, { dryRun }) {
+  let map;
+  try { map = readZip(buffer); } catch (error) {
+    if (error instanceof ZipError) throw new BadRequestError(error.message);
+    throw error;
+  }
+  const manifestEntry = map.get(EXPORT_MANIFEST);
+  if (manifestEntry === undefined) throw new BadRequestError(`不是二周目的导出包（缺少 ${EXPORT_MANIFEST}）`);
+  let manifest;
+  try { manifest = JSON.parse(manifestEntry.data.toString("utf8")); } catch { throw new BadRequestError("导出清单不是合法 JSON"); }
+  if (manifest === null || typeof manifest !== "object" || manifest.schema !== EXPORT_SCHEMA || manifest.kind !== EXPORT_KIND || !Array.isArray(manifest.entries)) {
+    throw new BadRequestError("导出清单版本不认识或已损坏");
+  }
+  const listed = new Set();
+  const paths = [];
+  let bytes = 0;
+  for (const entry of manifest.entries) {
+    if (entry === null || typeof entry !== "object" || typeof entry.path !== "string" || typeof entry.sha256 !== "string" || typeof entry.size !== "number") {
+      throw new BadRequestError("导出清单条目不完整");
+    }
+    if (!exportEntryAllowed(entry.path)) throw new BadRequestError(`导出包里有不允许的路径：${entry.path.slice(0, 80)}`);
+    if (listed.has(entry.path)) throw new BadRequestError(`导出清单条目重复：${entry.path}`);
+    const zipped = map.get(entry.path);
+    if (zipped === undefined) throw new BadRequestError(`导出包缺少清单里的文件：${entry.path}`);
+    if (zipped.size !== entry.size) throw new BadRequestError(`文件大小与清单不符：${entry.path}`);
+    if (createHash("sha256").update(zipped.data).digest("hex") !== entry.sha256) throw new BadRequestError(`文件校验和不符：${entry.path}`);
+    listed.add(entry.path);
+    paths.push(entry.path);
+    bytes += zipped.size;
+  }
+  for (const name of map.keys()) {
+    if (name !== EXPORT_MANIFEST && !listed.has(name)) throw new BadRequestError(`导出包里有清单之外的文件：${name.slice(0, 80)}`);
+  }
+  const root = storageRoot();
+  const plan = [];
+  const skippedPaths = [];
+  const archiveIds = new Set();
+  const sessionIds = new Set();
+  let lineageMerge = null;
+  for (const rel of paths) {
+    const parts = rel.split("/");
+    if (parts[0] === "archives") archiveIds.add(parts[1]);
+    else if (parts.length > 1) sessionIds.add(parts[0]);
+    const abs = join(root, ...parts);
+    if (!isSameOrInside(abs, root)) throw new BadRequestError(`导出包路径越界：${rel}`);
+    if (await pathExists(abs)) {
+      if (rel === "lineage.json") { lineageMerge = await mergeLineageData(abs, map.get(rel).data); continue; }
+      skippedPaths.push(rel);
+      continue;
+    }
+    plan.push({ rel, abs, data: map.get(rel).data });
+  }
+  const summary = {
+    dryRun,
+    files: paths.length,
+    bytes,
+    willWrite: plan.length + (lineageMerge !== null && lineageMerge.data !== null ? 1 : 0),
+    skipped: skippedPaths.length,
+    skippedPaths: skippedPaths.slice(0, 50),
+    archives: [...archiveIds].sort(),
+    sessions: [...sessionIds].sort(),
+    lineageNewEdges: lineageMerge === null ? 0 : lineageMerge.added
+  };
+  if (dryRun) return summary;
+  const created = [];
+  try {
+    for (const item of plan) {
+      await writeAtomic(item.abs, item.data);
+      created.push(item.abs);
+    }
+    if (lineageMerge !== null && lineageMerge.data !== null) {
+      await writeAtomic(join(root, "lineage.json"), lineageMerge.data);
+      created.push(join(root, "lineage.json"));
+    }
+  } catch (error) {
+    for (const abs of created.reverse()) { try { await rm(abs, { force: true }); } catch {} }
+    throw error;
+  }
+  return { ...summary, imported: created.length };
+}
+
+/** 已有 lineage.json 时按 child 去重合并：现有边保留，只补导入包里新的边。 */
+async function mergeLineageData(existingAbs, incomingBuf) {
+  const parse = (buf) => {
+    try {
+      const value = JSON.parse(buf.toString("utf8"));
+      return value !== null && typeof value === "object" && value.schema === 1 && Array.isArray(value.edges) ? value : null;
+    } catch { return null; }
+  };
+  const incoming = parse(incomingBuf);
+  if (incoming === null) throw new BadRequestError("导出包里的 lineage.json 已损坏");
+  let current = null;
+  try { current = parse(await readFile(existingAbs)); } catch {}
+  const seen = new Set(current === null ? [] : current.edges.map((e) => e?.child).filter((v) => typeof v === "string"));
+  const merged = current === null ? [] : [...current.edges];
+  let added = 0;
+  for (const edge of incoming.edges) {
+    if (edge === null || typeof edge !== "object" || typeof edge.child !== "string" || typeof edge.parent !== "string") continue;
+    if (seen.has(edge.child)) continue;
+    seen.add(edge.child);
+    merged.push(edge);
+    added += 1;
+  }
+  if (current !== null && added === 0) return { data: null, added: 0 };
+  return { data: Buffer.from(JSON.stringify({ ...(current ?? {}), schema: 1, edges: merged })), added };
+}
+
+async function readRawBody(req, limit) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.from(chunk);
+    total += buf.length;
+    if (total > limit) throw new PayloadTooLargeError(`请求体超过上限（${Math.floor(limit / 1048576)} MiB）`);
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
 async function dirBytes(dir) {
   let total = 0;
   let entries;
@@ -750,6 +954,8 @@ function runGit(cwd, args, timeoutMs = 15000) {
 
 /** Validation failure: reported to the caller as HTTP 400. */
 class BadRequestError extends Error {}
+/** Request body larger than the transfer cap: reported as HTTP 413. */
+class PayloadTooLargeError extends Error {}
 
 function sendJson(res, status, payload) {
   res.statusCode = status;
@@ -1045,6 +1251,13 @@ function apply(ctx) {
     return [];
   }
 
+  let transferChain = Promise.resolve();
+  const runTransfer = (task) => {
+    const next = transferChain.then(task, task);
+    transferChain = next.catch(() => void 0);
+    return next;
+  };
+
   const api = {
     async checkpoints(payload) {
       const sessionId = requireString(payload, "sessionId");
@@ -1162,6 +1375,53 @@ function apply(ctx) {
       }
     }
   }), "dsh-ngplus: /dsh-ngplus/api routes");
+
+  // 0.3.0 导出 / 导入：二进制 ZIP 不走 JSON API（响应/请求体不是 JSON）。
+  ctx.effect(() => ctx.webServer.register({
+    kind: "prefix",
+    path: "/dsh-ngplus/transfer",
+    auth: "required",
+    handler: async (req, res, peer) => {
+      if (peer === undefined || peer === null) {
+        sendJson(res, 503, { ok: false, error: { code: "unavailable", message: "admission peer unavailable" } });
+        return;
+      }
+      const url = new URL(req.url ?? "/", "http://dsh.internal");
+      const tail = url.pathname.startsWith("/dsh-ngplus/transfer/") ? url.pathname.slice("/dsh-ngplus/transfer/".length) : undefined;
+      try {
+        if (tail === "export") {
+          if (req.method !== "GET") { sendJson(res, 405, { ok: false, error: { code: "method-error", message: "method not allowed" } }); return; }
+          const cfg = await config();
+          if (cfg.archive === false) throw new BadRequestError("存档模块已关闭（可在二周目设置里打开）");
+          const { buffer } = await buildExportZip();
+          const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/zip");
+          res.setHeader("content-length", String(buffer.length));
+          res.setHeader("cache-control", "no-store");
+          res.setHeader("content-disposition", `attachment; filename="dsh-ngplus-export-${stamp}.zip"`);
+          res.end(buffer);
+          return;
+        }
+        if (tail === "import") {
+          if (req.method !== "POST") { sendJson(res, 405, { ok: false, error: { code: "method-error", message: "method not allowed" } }); return; }
+          const cfg = await config();
+          if (cfg.archive === false) throw new BadRequestError("存档模块已关闭（可在二周目设置里打开）");
+          const raw = await readRawBody(req, MAX_TRANSFER_BYTES);
+          if (raw.length === 0) throw new BadRequestError("请求体为空：请上传导出包 .zip");
+          const dryRun = url.searchParams.get("dryRun") === "1";
+          const value = await runTransfer(() => importExportZip(raw, { dryRun }));
+          sendJson(res, 200, { ok: true, value });
+          return;
+        }
+        sendJson(res, 404, { ok: false, error: { code: "not-found", message: "unknown transfer path" } });
+      } catch (error) {
+        if (error instanceof BadRequestError) { sendJson(res, 400, { ok: false, error: { code: "bad-request", message: error.message } }); return; }
+        if (error instanceof PayloadTooLargeError) { sendJson(res, 413, { ok: false, error: { code: "too-large", message: error.message } }); return; }
+        sendError(res, error);
+      }
+    }
+  }), "dsh-ngplus: /dsh-ngplus/transfer routes");
 }
 
 export { apply, inject, name };
