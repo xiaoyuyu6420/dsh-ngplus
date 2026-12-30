@@ -47,6 +47,40 @@ window.__ModuleLoader__.load({
       diffUnavailable: "读不到内容，无法生成差异",
       diffTruncated: "差异太长，已截断",
       diffClickHint: "点开看逐行差异",
+      govTitle: "归档会话",
+      govHint: "回退时被归档的旧会话列在这里；删除会先进回收站，之后还能还原。",
+      govSearchPlaceholder: "搜索摘要、会话 id、目录…",
+      govRefresh: "刷新",
+      govCount: "{count} 条",
+      govLoading: "正在读取归档会话…",
+      govFailed: "读取归档列表失败：{message}",
+      govActionFailed: "操作失败：{message}",
+      govUnsupported: "当前宿主没有提供归档清单，这一步只能去宿主侧操作。",
+      govEmpty: "没有归档的会话。回退时会自动把旧会话收在这里。",
+      govNoMatch: "没有匹配的会话。",
+      govRestore: "取消归档",
+      govOpen: "打开",
+      govDelete: "删除",
+      govDeleteBlocked: "有子分支",
+      govDeleteConfirm: "确认删除",
+      govDeleting: "删除中…",
+      govCancel: "取消",
+      govDeleted: "已删除并放进回收站。",
+      govUnarchived: "已取消归档。",
+      govParent: "父会话 {id}",
+      govChildren: "下面挂着 {count} 条分叉",
+      govRecycleTitle: "回收站",
+      govRecycleHint: "删除的会话会在这里保留 {days} 天，到期自动清掉；也可以手动清空。",
+      govRecycleEmpty: "回收站是空的。",
+      govRecycleRestore: "还原",
+      govRecyclePurge: "彻底清除",
+      govPurgeConfirm: "确认彻底清除？",
+      govRecyclePurgeAll: "清空回收站",
+      govPurgeAllConfirm: "确认清空？",
+      govRecycleRestored: "已把会话文件还原回原位置。",
+      govRecyclePurged: "已清除。",
+      govExpires: "{date} 到期",
+      govRecycleNoArtifact: "没有保存会话文件",
       rollbackDone: "已回退：还原 {restored} 个文件，删除 {deleted} 个",
       rollbackPartial: "已回退：还原 {restored} 个文件，删除 {deleted} 个（{skipped} 个跳过）",
       rollbackNone: "已回退（本会话没有可还原的文件记录）",
@@ -185,6 +219,40 @@ window.__ModuleLoader__.load({
       diffUnavailable: "could not read content for a diff",
       diffTruncated: "diff truncated",
       diffClickHint: "Click to see the line diff",
+      govTitle: "Archived sessions",
+      govHint: "Old sessions archived by rollbacks are listed here. Deleting moves them to the recycle bin first, so you can still restore them.",
+      govSearchPlaceholder: "Search summary, session id, folder…",
+      govRefresh: "Refresh",
+      govCount: "{count}",
+      govLoading: "Loading archived sessions…",
+      govFailed: "Could not load the archived list: {message}",
+      govActionFailed: "Action failed: {message}",
+      govUnsupported: "This host does not expose its archived list; manage archived sessions on the host side.",
+      govEmpty: "No archived sessions yet. A rollback will move the old session here.",
+      govNoMatch: "No matching sessions.",
+      govRestore: "Unarchive",
+      govOpen: "Open",
+      govDelete: "Delete",
+      govDeleteBlocked: "Has branches",
+      govDeleteConfirm: "Delete?",
+      govDeleting: "Deleting…",
+      govCancel: "Cancel",
+      govDeleted: "Deleted and moved to the recycle bin.",
+      govUnarchived: "Unarchived.",
+      govParent: "parent {id}",
+      govChildren: "{count} branches below",
+      govRecycleTitle: "Recycle bin",
+      govRecycleHint: "Deleted sessions stay here for {days} days, then get cleaned up. You can also empty it by hand.",
+      govRecycleEmpty: "The recycle bin is empty.",
+      govRecycleRestore: "Restore",
+      govRecyclePurge: "Purge",
+      govPurgeConfirm: "Purge for good?",
+      govRecyclePurgeAll: "Empty recycle bin",
+      govPurgeAllConfirm: "Empty it?",
+      govRecycleRestored: "Session file restored to its original place.",
+      govRecyclePurged: "Purged.",
+      govExpires: "expires {date}",
+      govRecycleNoArtifact: "no session file saved",
       rollbackDone: "Rolled back: restored {restored} files, deleted {deleted}",
       rollbackPartial: "Rolled back: restored {restored}, deleted {deleted} ({skipped} skipped)",
       rollbackNone: "Rolled back (no restorable file records for this session)",
@@ -1556,7 +1624,186 @@ window.__ModuleLoader__.load({
         importBox,
         archives.length === 0 && list !== null ? h("div", { className: "ngp-menu-empty" }, T("arcEmpty")) : null,
         rows.length > 0 ? h("div", { className: "ngp-arc-list" }, rows) : null,
-        detailBox);
+        detailBox,
+        h(GovernanceSection, { ctx: props.ctx, T }));
+    }
+
+    // ---- 0.3.0 M6: 归档治理（宿主归档集枚举 / 取消归档 / 删除进回收站 / 回收站还原与清除） ----
+    // 宿主只暴露 archivedSessionIds 集合；条目摘要来自 lineage.json 的摘要与 persistence.stat 的 header。
+    function GovernanceSection(props) {
+      const { ctx } = props;
+      const T = (key, params) => {
+        if (typeof props.T === "function") return props.T(key, params);
+        return ZH[key] ?? key;
+      };
+      const [list, setList] = useState(null);
+      const [error, setError] = useState("");
+      const [query, setQuery] = useState("");
+      const [busy, setBusy] = useState("");
+      const [confirmDel, setConfirmDel] = useState(null);
+      const [recycle, setRecycle] = useState(null);
+      const [confirmPurge, setConfirmPurge] = useState(null);
+      const [confirmPurgeAll, setConfirmPurgeAll] = useState(false);
+      const [flash, setFlash] = useState("");
+      const aliveRef = useRef(true);
+      const loadGov = async (q) => {
+        const r = await settle(callApi("governanceList", { query: q }));
+        if (!aliveRef.current) return;
+        if (r.ok) {
+          setList(r.value ?? { supported: false, items: [] });
+          setError("");
+        } else {
+          setError(r.error instanceof Error ? r.error.message : String(r.error));
+        }
+      };
+      const loadRecycle = async () => {
+        const r = await settle(callApi("recycleList", {}));
+        if (!aliveRef.current) return;
+        if (r.ok) setRecycle(r.value ?? { days: 30, items: [] });
+      };
+      const reloadAll = async (q) => {
+        await Promise.all([loadGov(q), loadRecycle()]);
+      };
+      useEffect(() => {
+        aliveRef.current = true;
+        void reloadAll("");
+        return () => { aliveRef.current = false; };
+      }, []);
+      useEffect(() => {
+        const timer = setTimeout(() => { if (aliveRef.current) void loadGov(query); }, 260);
+        return () => clearTimeout(timer);
+      }, [query]);
+
+      const onUnarchive = async (sessionId) => {
+        if (busy !== "") return;
+        setBusy(`un:${sessionId}`);
+        setFlash("");
+        const r = await settle(callApi("governanceUnarchive", { sessionId }));
+        if (r.ok) {
+          setFlash(T("govUnarchived"));
+          safeCompute(undefined, () => { ctx.uiWorkspace.openSession(sessionId); return true; });
+        } else {
+          setFlash(T("govActionFailed", { message: r.error instanceof Error ? r.error.message : String(r.error) }));
+        }
+        if (aliveRef.current) setBusy("");
+        await reloadAll(query);
+      };
+      const onDelete = async (sessionId) => {
+        if (busy !== "") return;
+        setBusy(`del:${sessionId}`);
+        setFlash("");
+        const r = await settle(callApi("governanceDelete", { sessionId, toRecycle: true }));
+        if (r.ok) {
+          setFlash(T("govDeleted"));
+          setConfirmDel(null);
+        } else {
+          setFlash(T("govActionFailed", { message: r.error instanceof Error ? r.error.message : String(r.error) }));
+        }
+        if (aliveRef.current) setBusy("");
+        await reloadAll(query);
+      };
+      const onRecycleRestore = async (recycleId) => {
+        if (busy !== "") return;
+        setBusy(`rr:${recycleId}`);
+        setFlash("");
+        const r = await settle(callApi("recycleRestore", { recycleId }));
+        if (r.ok) setFlash(T("govRecycleRestored"));
+        else setFlash(T("govActionFailed", { message: r.error instanceof Error ? r.error.message : String(r.error) }));
+        if (aliveRef.current) setBusy("");
+        await reloadAll(query);
+      };
+      const onPurge = async (recycleId) => {
+        if (busy !== "") return;
+        setBusy(`rp:${recycleId ?? "all"}`);
+        setFlash("");
+        const r = await settle(callApi("recyclePurge", recycleId === null ? {} : { recycleId }));
+        if (r.ok) {
+          setFlash(T("govRecyclePurged"));
+          setConfirmPurge(null);
+          setConfirmPurgeAll(false);
+        } else {
+          setFlash(T("govActionFailed", { message: r.error instanceof Error ? r.error.message : String(r.error) }));
+        }
+        if (aliveRef.current) setBusy("");
+        await reloadAll(query);
+      };
+
+      const labelOf = (item) => {
+        const summary = typeof item?.edge?.summary === "string" && item.edge.summary !== "" ? item.edge.summary : "";
+        return summary !== "" ? summary : T("lineageUntitled");
+      };
+      const items = Array.isArray(list?.items) ? list.items : [];
+      const recItems = Array.isArray(recycle?.items) ? recycle.items : [];
+      const days = Number.isInteger(recycle?.days) ? recycle.days : 30;
+
+      return h("div", { className: "ngp-gov", "data-dsh-ngplus-gov": "1" },
+        h("div", { className: "ngp-gov-head" },
+          h("span", { className: "ngp-gov-title" }, T("govTitle")),
+          list?.supported === true ? h("span", { className: "ngp-arc-muted" }, T("govCount", { count: list.archivedTotal ?? 0 })) : null,
+          h("button", { type: "button", className: "ngp-tbtn", disabled: busy !== "", onClick: () => void reloadAll(query) }, T("govRefresh"))),
+        h("div", { className: "ngp-arc-muted" }, T("govHint")),
+        list === null
+          ? h("div", { className: "ngp-arc-muted" }, T("govLoading"))
+          : list.supported !== true
+            ? h("div", { className: "ngp-arc-muted" }, T("govUnsupported"))
+            : h("div", { className: "ngp-gov-list" },
+                h("input", { type: "search", className: "ngp-input ngp-gov-search", value: query, placeholder: T("govSearchPlaceholder"), "aria-label": T("govSearchPlaceholder"), onChange: (e) => setQuery(e.target.value) }),
+                error !== "" ? h("div", { className: "ngp-note ngp-note--bad" }, T("govFailed", { message: error })) : null,
+                items.length === 0
+                  ? h("div", { className: "ngp-menu-empty" }, query !== "" ? T("govNoMatch") : T("govEmpty"))
+                  : items.map((item) => {
+                      const confirming = confirmDel === item.sessionId;
+                      const meta = [`#${String(item.sessionId).slice(0, 8)}`];
+                      if (typeof item.createdAt === "number") meta.push(fmtTime(item.createdAt));
+                      if (typeof item.edge?.parentId === "string") meta.push(T("govParent", { id: `#${item.edge.parentId.slice(0, 8)}` }));
+                      if (item.children > 0) meta.push(T("govChildren", { count: item.children }));
+                      if (item.exists !== true) meta.push(T("lineageMissing"));
+                      return h("div", { key: item.sessionId, className: "ngp-gov-row" },
+                        h("span", { className: "ngp-gov-main" },
+                          h("span", { className: "ngp-gov-label", title: labelOf(item) }, labelOf(item)),
+                          h("span", { className: "ngp-arc-muted" }, meta.join(" · "))),
+                        h("span", { className: "ngp-gov-actions" },
+                          h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => void onUnarchive(item.sessionId) }, T("govRestore")),
+                          confirming
+                            ? h(React.Fragment, null,
+                                h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", disabled: busy !== "", onClick: () => void onDelete(item.sessionId) }, busy === `del:${item.sessionId}` ? T("govDeleting") : T("govDeleteConfirm")),
+                                h("button", { type: "button", className: "ngp-tbtn", disabled: busy !== "", onClick: () => setConfirmDel(null) }, T("govCancel")))
+                            : h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", disabled: busy !== "", onClick: () => setConfirmDel(item.sessionId) }, item.children > 0 ? T("govDeleteBlocked") : T("govDelete"))));
+                    })),
+        flash !== "" ? h("div", { className: "ngp-arc-muted", role: "status" }, flash) : null,
+        h("div", { className: "ngp-gov-head ngp-gov-recycle-head" },
+          h("span", { className: "ngp-gov-title" }, T("govRecycleTitle")),
+          recItems.length > 0 ? h("span", { className: "ngp-arc-muted" }, T("govCount", { count: recItems.length })) : null,
+          recItems.length > 0
+            ? (confirmPurgeAll
+                ? h("span", { className: "ngp-gov-actions" },
+                    h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", disabled: busy !== "", onClick: () => void onPurge(null) }, T("govPurgeAllConfirm")),
+                    h("button", { type: "button", className: "ngp-tbtn", disabled: busy !== "", onClick: () => setConfirmPurgeAll(false) }, T("govCancel")))
+                : h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => setConfirmPurgeAll(true) }, T("govRecyclePurgeAll")))
+            : null),
+        h("div", { className: "ngp-arc-muted" }, T("govRecycleHint", { days })),
+        recItems.length === 0
+          ? h("div", { className: "ngp-menu-empty" }, T("govRecycleEmpty"))
+          : h("div", { className: "ngp-gov-list" }, recItems.map((item) => {
+              const confirming = confirmPurge === item.recycleId;
+              const meta = [`#${String(item.sessionId).slice(0, 8)}`];
+              if (typeof item.deletedAt === "number") meta.push(fmtTime(item.deletedAt));
+              if (typeof item.expiresAt === "number" && item.expiresAt > 0) meta.push(T("govExpires", { date: fmtTime(item.expiresAt) }));
+              if (item.hasArtifact !== true) meta.push(T("govRecycleNoArtifact"));
+              return h("div", { key: item.recycleId, className: "ngp-gov-row" },
+                h("span", { className: "ngp-gov-main" },
+                  h("span", { className: "ngp-gov-label", title: labelOf(item) }, labelOf(item)),
+                  h("span", { className: "ngp-arc-muted" }, meta.join(" · "))),
+                h("span", { className: "ngp-gov-actions" },
+                  item.hasArtifact === true
+                    ? h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => void onRecycleRestore(item.recycleId) }, T("govRecycleRestore"))
+                    : null,
+                  confirming
+                    ? h(React.Fragment, null,
+                        h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", disabled: busy !== "", onClick: () => void onPurge(item.recycleId) }, T("govPurgeConfirm")),
+                        h("button", { type: "button", className: "ngp-tbtn", disabled: busy !== "", onClick: () => setConfirmPurge(null) }, T("govCancel")))
+                    : h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", disabled: busy !== "", onClick: () => setConfirmPurge(item.recycleId) }, T("govRecyclePurge"))));
+            })));
     }
 
     // ---- 0.3.0 M5: 二周目图谱（会话头部入口 + 分叉树面板） ----
@@ -1802,6 +2049,17 @@ window.__ModuleLoader__.load({
             /* 悬浮面板 */
             ".ngp-float{display:flex;flex-direction:column;align-items:flex-end;gap:var(--ngp-gap-2)}",
             ".ngp-pop{background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:var(--ngp-gap-3) var(--ngp-gap-4);display:flex;flex-direction:column;gap:var(--ngp-gap-2)}",
+            ".ngp-gov{display:flex;flex-direction:column;gap:var(--ngp-gap-2);margin-top:14px;padding-top:12px;border-top:1px solid var(--ngp-border);min-width:0}",
+            ".ngp-gov-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
+            ".ngp-gov-head .ngp-tbtn{margin-left:auto}",
+            ".ngp-gov-title{font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
+            ".ngp-gov-list{display:flex;flex-direction:column;gap:4px;min-width:0}",
+            ".ngp-gov-search{width:100%;box-sizing:border-box}",
+            ".ngp-gov-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);flex-wrap:wrap}",
+            ".ngp-gov-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}",
+            ".ngp-gov-label{font-size:var(--ngp-fs-sm);color:var(--ngp-txt-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-gov-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}",
+            ".ngp-gov-recycle-head{margin-top:8px}",
             ".ngp-preview{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}",
             ".ngp-diffwrap{display:flex;flex-direction:column;gap:6px;min-width:0}",
             ".ngp-difftoggle{align-self:flex-start}",

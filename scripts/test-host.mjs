@@ -181,7 +181,7 @@ async function makeEnv() {
 // ---------------------------------------------------------------------------
 // mock cordis ctx (0.2.1-rc.2 contracts; see header comment)
 // ---------------------------------------------------------------------------
-function createMockContext({ sessionPersistence } = {}) {
+function createMockContext({ sessionPersistence, workspaceRegistry } = {}) {
   const handlers = new Map();
   const routes = [];
   const logs = [];
@@ -189,6 +189,7 @@ function createMockContext({ sessionPersistence } = {}) {
   const sessions = new Map();
   const services = new Map();
   if (sessionPersistence !== undefined) services.set("sessionPersistence", sessionPersistence);
+  if (workspaceRegistry !== undefined) services.set("workspaceRegistry", workspaceRegistry);
 
   const pushLog = (level) => (...args) => logs.push({ level, message: args.map((v) => (typeof v === "string" ? v : String(v))).join(" ") });
   const logger = { debug: pushLog("debug"), info: pushLog("info"), warn: pushLog("warn"), error: pushLog("error") };
@@ -2022,6 +2023,265 @@ defineCase("导入: 含设备 / 特殊类型条目的包 400 拒绝，不提取�
 
   const res = await mock.transfer("POST", "import?dryRun=0", evil);
   assert.equal(res.status, 400, `设备条目应 400：HTTP ${res.status} body=${res.body.slice(0, 120)}`);
+});
+
+function mkGovPersistence(records) {
+  const map = new Map(records.map((record) => [record.header.id, record]));
+  return {
+    async stat(id) {
+      const record = map.get(id);
+      if (record === undefined) throw new Error(`mock gov persistence: unknown ${id}`);
+      return record;
+    },
+    async list() { return [...map.values()]; },
+  };
+}
+
+function mkGovRegistry(archivedIds) {
+  const state = { archivedSessionIds: [...archivedIds], unarchived: [], deleted: [] };
+  const registry = {
+    get archivedSessionIds() { return state.archivedSessionIds; },
+    async unarchiveSession(id) {
+      state.unarchived.push(id);
+      state.archivedSessionIds = state.archivedSessionIds.filter((item) => item !== id);
+    },
+    async deleteSession(id) {
+      state.deleted.push(id);
+      state.archivedSessionIds = state.archivedSessionIds.filter((item) => item !== id);
+      return [id];
+    },
+    state,
+  };
+  return registry;
+}
+
+defineCase("归档治理 governanceList: 枚举宿主归档集（摘要/父会话/子分支/搜索/排序/缺失会话），无 registry 时 supported:false", async (env) => {
+  const ws = await env.ws();
+  const reg = mkGovRegistry(["s-parent", "s-child", "s-ghost", "bad/id"]);
+  const artifactA = join(env.home, "sessions", "proj", "s-parent.jsonl");
+  const artifactB = join(env.home, "sessions", "proj", "s-child.jsonl");
+  const persistence = mkGovPersistence([
+    { header: { id: "s-parent", createdAt: 1000, cwd: ws, isSeeded: false }, revision: "r1", sizeBytes: 10, location: { kind: "jsonl", path: artifactA } },
+    { header: { id: "s-child", createdAt: 2000, cwd: ws, origin: "rewind", parentSession: "s-parent", isSeeded: true }, revision: "r2", sizeBytes: 1234, location: { kind: "jsonl", path: artifactB } },
+  ]);
+  const { mock } = await env.start({ sessions: [], sessionPersistence: persistence, workspaceRegistry: reg });
+
+  const rec = await mock.api("lineageRecord", { childSessionId: "s-child", parentSessionId: "s-parent", atSeq: 7, summary: "重构导出模块\n第二行" });
+  assert.equal(rec.status, 200, await dumpApi("lineageRecord", rec));
+
+  const listed = await mock.api("governanceList", {});
+  assert.equal(listed.status, 200, await dumpApi("governanceList", listed));
+  const v = listed.json.value;
+  assert.equal(v.supported, true);
+  assert.equal(v.archivedTotal, 3, "非法 id（含斜杠）应被过滤，只算 3 条合法归档");
+  assert.equal(v.matched, 3);
+  assert.deepEqual(v.items.map((item) => item.sessionId), ["s-child", "s-parent", "s-ghost"], "按 createdAt 倒序，缺失会话排最后");
+  const child = v.items[0];
+  assert.equal(child.exists, true);
+  assert.equal(child.origin, "rewind");
+  assert.equal(child.hostParent, "s-parent");
+  assert.equal(child.sizeBytes, 1234);
+  assert.equal(child.edge.parentId, "s-parent");
+  assert.equal(child.edge.atSeq, 7);
+  assert.ok(child.edge.summary.startsWith("重构导出模块"), `摘要应折叠空白：${child.edge.summary}`);
+  const parent = v.items[1];
+  assert.equal(parent.children, 1);
+  assert.deepEqual(parent.childrenIds, ["s-child"]);
+  const ghost = v.items[2];
+  assert.equal(ghost.exists, false);
+  assert.equal(ghost.createdAt, null);
+  assert.equal(ghost.edge, null);
+
+  // 搜索：摘要命中 / 父会话 id 命中（子与父都带 s-parent）
+  const bySummary = await mock.api("governanceList", { query: "导出模块" });
+  assert.deepEqual(bySummary.json.value.items.map((item) => item.sessionId), ["s-child"]);
+  assert.equal(bySummary.json.value.matched, 1);
+  assert.equal(bySummary.json.value.archivedTotal, 3, "archivedTotal 是过滤前的归档总数");
+  const byParent = await mock.api("governanceList", { query: "s-parent" });
+  assert.deepEqual(byParent.json.value.items.map((item) => item.sessionId), ["s-child", "s-parent"]);
+  const none = await mock.api("governanceList", { query: "zzz-no-such" });
+  assert.equal(none.json.value.matched, 0);
+  assert.deepEqual(none.json.value.items, []);
+
+  // 取消归档：成功 + 不在归档里 / 非法 id 三种 400
+  const un = await mock.api("governanceUnarchive", { sessionId: "s-child" });
+  assert.equal(un.status, 200, await dumpApi("governanceUnarchive", un));
+  assert.equal(un.json.value.archived, false);
+  assert.deepEqual(reg.state.unarchived, ["s-child"]);
+  assert.equal(reg.archivedSessionIds.includes("s-child"), false);
+  const again = await mock.api("governanceUnarchive", { sessionId: "s-child" });
+  assert.equal(again.status, 400, "已取消归档的会话再取消应 400");
+  const badId = await mock.api("governanceUnarchive", { sessionId: "../evil" });
+  assert.equal(badId.status, 400);
+
+  // 无 workspaceRegistry 服务：不支持但不报错（重新 apply 换掉服务）
+  mock.disposeAll();
+  const { mock: plain } = await env.start({ sessions: [], sessionPersistence: persistence });
+  const unsupported = await plain.api("governanceList", {});
+  assert.equal(unsupported.status, 200, await dumpApi("governanceList unsupported", unsupported));
+  assert.equal(unsupported.json.value.supported, false);
+  assert.deepEqual(unsupported.json.value.items, []);
+  assert.equal(unsupported.json.value.archivedTotal, 0);
+  const plainUn = await plain.api("governanceUnarchive", { sessionId: "s-parent" });
+  assert.equal(plainUn.status, 400, "宿主无 workspaceRegistry 时应 400");
+});
+
+defineCase("归档治理 governanceDelete + 回收站: 宿主 deleteSession 优先、先落回收站、可还原、子分支与运行中拒绝", async (env) => {
+  const ws = await env.ws();
+  const artifact = join(env.home, "sessions", "proj", "s-arch.jsonl");
+  await mkdir(dirname(artifact), { recursive: true });
+  await writeFile(artifact, "{\"kind\":\"header\"}\n{\"turn\":1}\n");
+  const reg = mkGovRegistry(["s-arch"]);
+  const originalDelete = reg.deleteSession.bind(reg);
+  // 模拟宿主删除时同时删掉存储文件（和真实后端一致）
+  reg.deleteSession = async (id) => { const out = await originalDelete(id); await rm(artifact, { force: true }); return out; };
+  const persistence = mkGovPersistence([
+    { header: { id: "s-arch", createdAt: 5000, cwd: ws, isSeeded: false }, revision: "r1", sizeBytes: 27, location: { kind: "jsonl", path: artifact } },
+  ]);
+  const { mock } = await env.start({ sessions: [], sessionPersistence: persistence, workspaceRegistry: reg });
+  await mock.api("lineageRecord", { childSessionId: "s-arch", parentSessionId: "s-root", atSeq: 3, summary: "被归档的分支" });
+
+  const del = await mock.api("governanceDelete", { sessionId: "s-arch" });
+  assert.equal(del.status, 200, await dumpApi("governanceDelete", del));
+  assert.equal(del.json.value.method, "host");
+  assert.deepEqual(del.json.value.deleted, ["s-arch"]);
+  assert.equal(del.json.value.recycled, true);
+  assert.match(del.json.value.recycleId, /^rec-[0-9a-z]+-[0-9a-f]+$/);
+  assert.equal(existsSync(artifact), false, "宿主删除后会话文件应已不在");
+  assert.deepEqual(reg.state.deleted, ["s-arch"]);
+  assert.equal(reg.archivedSessionIds.includes("s-arch"), false, "归档集里也不应再有它");
+
+  // 检查点不受影响（拍板：删会话不误清检查点；这里没有检查点，至少 recycle 不碰 storages 以外路径）
+  const list = await mock.api("recycleList", {});
+  assert.equal(list.status, 200, await dumpApi("recycleList", list));
+  assert.equal(list.json.value.days, 30, "默认保留 30 天");
+  assert.equal(list.json.value.autoPurge, true);
+  assert.equal(list.json.value.items.length, 1);
+  const item = list.json.value.items[0];
+  assert.equal(item.recycleId, del.json.value.recycleId);
+  assert.equal(item.sessionId, "s-arch");
+  assert.equal(item.hasArtifact, true);
+  assert.equal(item.cwd, ws);
+  assert.equal(item.edge.summary, "被归档的分支");
+  assert.equal(item.expiresAt - item.deletedAt, 30 * 24 * 60 * 60 * 1000);
+  assert.ok(item.bytes > 0);
+
+  // 还原：文件回到原位，回收站条目消失
+  const restored = await mock.api("recycleRestore", { recycleId: item.recycleId });
+  assert.equal(restored.status, 200, await dumpApi("recycleRestore", restored));
+  assert.equal(restored.json.value.restored, true);
+  assert.equal(restored.json.value.sessionId, "s-arch");
+  await assertFileEquals(artifact, "{\"kind\":\"header\"}\n{\"turn\":1}\n", "回收站还原应逐字节恢复会话文件");
+  const list2 = await mock.api("recycleList", {});
+  assert.equal(list2.json.value.items.length, 0, "还原后条目应移除");
+  const again = await mock.api("recycleRestore", { recycleId: item.recycleId });
+  assert.equal(again.status, 400, "条目已还原后再还原应 400");
+
+  // 子分支挂在下面：拒绝删除，且不写回收站
+  await mock.api("lineageRecord", { childSessionId: "s-kid", parentSessionId: "s-arch", atSeq: 1, summary: "子分支" });
+  const blockedChild = await mock.api("governanceDelete", { sessionId: "s-arch" });
+  assert.equal(blockedChild.status, 400, `有子分支应拒绝：${blockedChild.body}`);
+  assert.equal(blockedChild.json.error.message.includes("分叉"), true);
+  assert.equal((await mock.api("recycleList", {})).json.value.items.length, 0, "被拒绝的删除不应留回收站条目");
+
+  // 非法 id
+  const bad = await mock.api("governanceDelete", { sessionId: "../x" });
+  assert.equal(bad.status, 400);
+
+  // 运行中的会话：拒绝删除（重新 apply，换成一个 running 的 live session）
+  mock.disposeAll();
+  const running = { header: { id: "s-run", createdAt: 6000, cwd: ws, isSeeded: false }, running: true };
+  const { mock: mockRun } = await env.start({ sessions: [running], workspaceRegistry: mkGovRegistry(["s-run"]) });
+  const blockedRun = await mockRun.api("governanceDelete", { sessionId: "s-run" });
+  assert.equal(blockedRun.status, 400, `运行中应拒绝：${blockedRun.body}`);
+  assert.equal(blockedRun.json.error.message.includes("运行"), true);
+});
+
+defineCase("回收站: 宿主无 deleteSession 时自管删文件、越界拒绝、过期清理可关、手动清除、还原不覆盖", async (env) => {
+  const ws = await env.ws();
+  const artifact = join(env.home, "sessions", "proj", "s-self.jsonl");
+  await mkdir(dirname(artifact), { recursive: true });
+  await writeFile(artifact, "self-session-log\n");
+  const persistence = mkGovPersistence([
+    { header: { id: "s-self", createdAt: 7000, cwd: ws, isSeeded: false }, revision: "r1", sizeBytes: 17, location: { kind: "jsonl", path: artifact } },
+  ]);
+  // 没有任何 workspaceRegistry：走自管删文件
+  const { mock } = await env.start({ sessions: [], sessionPersistence: persistence });
+  const del = await mock.api("governanceDelete", { sessionId: "s-self" });
+  assert.equal(del.status, 200, await dumpApi("governanceDelete self", del));
+  assert.equal(del.json.value.method, "self");
+  assert.deepEqual(del.json.value.deleted, ["s-self"]);
+  assert.equal(existsSync(artifact), false, "自管兜底应删掉会话文件");
+  const list = await mock.api("recycleList", {});
+  assert.equal(list.json.value.items.length, 1);
+  const entry = list.json.value.items[0];
+
+  // 还原时原位置已有同名文件 → 拒绝覆盖
+  await writeFile(artifact, "newer-file\n");
+  const blocked = await mock.api("recycleRestore", { recycleId: entry.recycleId });
+  assert.equal(blocked.status, 400, `原位置已有文件应拒绝覆盖：${blocked.body}`);
+  await assertFileEquals(artifact, "newer-file\n", "拒绝覆盖时不得改动原文件");
+  await rm(artifact, { force: true });
+  const ok = await mock.api("recycleRestore", { recycleId: entry.recycleId });
+  assert.equal(ok.status, 200, await dumpApi("recycleRestore after rm", ok));
+  await assertFileEquals(artifact, "self-session-log\n", "还原内容应与回收站里一致");
+
+  // 原位置不在 DSH_HOME/sessions 下：拒绝删除（不留回收站条目）
+  const outside = join(env.home, "elsewhere", "s-out.jsonl");
+  await mkdir(dirname(outside), { recursive: true });
+  await writeFile(outside, "outside\n");
+  const persistenceOut = mkGovPersistence([
+    { header: { id: "s-out", createdAt: 8000, cwd: ws, isSeeded: false }, revision: "r1", sizeBytes: 8, location: { kind: "jsonl", path: outside } },
+  ]);
+  mock.disposeAll();
+  const { mock: mockOut } = await env.start({ sessions: [], sessionPersistence: persistenceOut });
+  const refused = await mockOut.api("governanceDelete", { sessionId: "s-out" });
+  assert.equal(refused.status, 400, `会话文件在 sessions 目录外应拒绝自管删除：${refused.body}`);
+  assert.equal(existsSync(outside), true, "拒绝时不得删原文件");
+  assert.equal((await mockOut.api("recycleList", {})).json.value.items.length, 0, "拒绝时不得留回收站条目");
+
+  // 过期清理：写一条已过期条目 + 一条未过期条目
+  const store = join(env.home, "storages", "dsh-ngplus", "recycle");
+  const now = Date.now();
+  const mkEntry = async (id, expiresAt) => {
+    const dir = join(store, id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "meta.json"), JSON.stringify({ schema: 1, recycleId: id, sessionId: `s-${id}`, deletedAt: now - 40 * 86400000, expiresAt, artifact: { stored: false, originalPath: null, bytes: 0 } }));
+    await writeFile(join(dir, "artifact.bin"), "x");
+  };
+  await mkEntry("rec-old0001-aaaaaa", now - 10 * 86400000);
+  await mkEntry("rec-new0001-bbbbbb", now + 10 * 86400000);
+  // 非条目目录不碰
+  await mkdir(join(store, "not-an-entry"), { recursive: true });
+  const purgedList = await mockOut.api("recycleList", {});
+  assert.equal(purgedList.status, 200, await dumpApi("recycleList purge", purgedList));
+  assert.deepEqual(purgedList.json.value.purged, ["rec-old0001-aaaaaa"], "过期条目应被自动清掉");
+  assert.deepEqual(purgedList.json.value.items.map((i) => i.recycleId), ["rec-new0001-bbbbbb"]);
+  assert.equal(existsSync(join(store, "rec-old0001-aaaaaa")), false);
+  assert.equal(existsSync(join(store, "not-an-entry")), true, "非回收站条目目录不得误删");
+
+  // 关掉自动清理（新 apply 读配置）：过期条目仍列出，手动 purge 才清
+  await env.writeConfig({ recycleAutoPurge: false, recycleDays: 7 });
+  await mkEntry("rec-old0002-cccccc", now - 1 * 86400000);
+  mockOut.disposeAll();
+  const { mock: mockCfg } = await env.start({ sessions: [], sessionPersistence: persistence });
+  const keep = await mockCfg.api("recycleList", {});
+  assert.equal(keep.json.value.autoPurge, false);
+  assert.equal(keep.json.value.days, 7);
+  assert.deepEqual(keep.json.value.purged, [], "关掉自动清理后 purge 列表应为空");
+  assert.equal(keep.json.value.items.length, 2, "过期条目保留列出：new0001 + old0002");
+  const one = await mockCfg.api("recyclePurge", { recycleId: "rec-old0002-cccccc" });
+  assert.equal(one.status, 200, await dumpApi("recyclePurge one", one));
+  assert.equal(one.json.value.removed, 1);
+  assert.equal((await mockCfg.api("recycleList", {})).json.value.items.length, 1);
+  const all = await mockCfg.api("recyclePurge", {});
+  assert.equal(all.json.value.removed, 1);
+  assert.equal((await mockCfg.api("recycleList", {})).json.value.items.length, 0);
+  // 非法 recycleId
+  const badPurge = await mockCfg.api("recyclePurge", { recycleId: "../boom" });
+  assert.equal(badPurge.status, 400);
+  const badRestore = await mockCfg.api("recycleRestore", { recycleId: "not-a-rec" });
+  assert.equal(badRestore.status, 400);
 });
 
 // ---------------------------------------------------------------------------

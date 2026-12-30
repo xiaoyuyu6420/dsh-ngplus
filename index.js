@@ -1031,6 +1031,11 @@ async function readRawBody(req, limit) {
 // schema 与导出/导入（mergeLineageData）共用：{ schema: 1, edges: [{ child, parent, atSeq, summary, createdAt }] }。
 const LINEAGE_SCHEMA = 1;
 const MAX_LINEAGE_EDGES_DEFAULT = 2000;
+// 0.3.0 M6：归档治理 / 回收站（被删会话的日志文件由插件先收进自有 storages/dsh-ngplus/recycle，默认留 30 天）。
+const RECYCLE_SCHEMA = 1;
+const DEFAULT_RECYCLE_DAYS = 30;
+const GOVERNANCE_MAX_ITEMS = 200;
+const RECYCLE_ID_RE = /^rec-[0-9a-z]{1,16}-[0-9a-f]{6,16}$/;
 const MAX_LINEAGE_SUMMARY = 80;
 
 function lineageFile() { return join(storageRoot(), "lineage.json"); }
@@ -1072,6 +1077,17 @@ function parseLineage(raw) {
     }
     return { schema: LINEAGE_SCHEMA, edges };
   } catch { return { schema: LINEAGE_SCHEMA, edges: [] }; }
+}
+
+// ---- 0.3.0 M6：归档治理 / 回收站辅助 ----
+function recycleRoot() { return join(storageRoot(), "recycle"); }
+function recycleDaysOf(cfg) { return Number.isInteger(cfg?.recycleDays) && cfg.recycleDays > 0 ? cfg.recycleDays : DEFAULT_RECYCLE_DAYS; }
+function sessionsRoot() { return join(dshHome(), "sessions"); }
+async function readRecycleMeta(dir) {
+  try {
+    const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8"));
+    return meta !== null && typeof meta === "object" && !Array.isArray(meta) ? meta : null;
+  } catch { return null; }
 }
 
 async function readLineage() {
@@ -1145,7 +1161,9 @@ async function loadConfig() {
       ...pickConfigNumber(parsed, "maxArchives", true),
       ...pickConfigNumber(parsed, "maxLineageEdges", true),
       ...pickConfigNumber(parsed, "maxCheckpointSessions", true),
-      ...pickConfigNumber(parsed, "maxCheckpointBytes")
+      ...pickConfigNumber(parsed, "maxCheckpointBytes"),
+      ...pickConfigNumber(parsed, "recycleDays", true),
+      ...(typeof parsed.recycleAutoPurge === "boolean" ? { recycleAutoPurge: parsed.recycleAutoPurge } : {})
     };
   } catch { return { enabled: true }; }
 }
@@ -1687,6 +1705,240 @@ function apply(ctx) {
       nodes.sort((a, b) => depthOf(a.id) - depthOf(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const root = nodes.find((node) => node.parentId === null)?.id ?? sessionId;
       return { sessionId, root, nodes, edges: data.edges.filter((edge) => ids.has(edge.child)).length };
+    },
+    // ---- 0.3.0 M6：归档治理（枚举宿主归档集 / 取消归档 / 删除进回收站 / 回收站列表-还原-清除） ----
+    // 宿主归档集来自 workspaceRegistry.archivedSessionIds（宿主只暴露 id 集合；摘要取自 lineage.json 与 persistence.stat 的 header）。
+    async governanceList(payload) {
+      const query = typeof payload?.query === "string" ? payload.query.trim().toLowerCase() : "";
+      const registry = ctx.get("workspaceRegistry");
+      const supported = registry !== undefined && Array.isArray(registry.archivedSessionIds);
+      const archivedIds = supported ? [...registry.archivedSessionIds].filter((id) => isSafeStorageSegment(id)) : [];
+      const lineage = await readLineage();
+      const edgeByChild = new Map(lineage.edges.map((edge) => [edge.child, edge]));
+      const childrenOf = new Map();
+      for (const edge of lineage.edges) {
+        if (edge.child === edge.parent) continue;
+        if (!childrenOf.has(edge.parent)) childrenOf.set(edge.parent, []);
+        childrenOf.get(edge.parent).push(edge.child);
+      }
+      const persistence = ctx.get("sessionPersistence");
+      const rows = [];
+      for (const id of archivedIds) {
+        const live = ctx.sessions.get(id);
+        let header;
+        let sizeBytes = null;
+        if (live !== undefined) {
+          header = live.header;
+        } else if (persistence !== undefined && typeof persistence.stat === "function") {
+          try {
+            const snapshot = await persistence.stat(id);
+            header = snapshot?.header;
+            if (Number.isFinite(snapshot?.sizeBytes)) sizeBytes = snapshot.sizeBytes;
+          } catch {}
+        }
+        const edge = edgeByChild.get(id);
+        const children = childrenOf.get(id) ?? [];
+        const item = {
+          sessionId: id,
+          exists: header !== undefined,
+          createdAt: typeof header?.createdAt === "number" ? header.createdAt : null,
+          cwd: typeof header?.cwd === "string" ? header.cwd : null,
+          origin: typeof header?.origin === "string" ? header.origin : null,
+          hostParent: typeof header?.parentSession === "string" ? header.parentSession : null,
+          sizeBytes,
+          edge: edge === undefined ? null : { parentId: edge.parent, atSeq: edge.atSeq, summary: edge.summary, createdAt: edge.createdAt },
+          children: children.length,
+          childrenIds: children.slice(0, 20)
+        };
+        if (query !== "") {
+          const hay = [id, item.cwd ?? "", item.origin ?? "", item.hostParent ?? "", item.edge?.parentId ?? "", item.edge?.summary ?? ""].join("\n").toLowerCase();
+          if (!hay.includes(query)) continue;
+        }
+        rows.push(item);
+      }
+      rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0));
+      const matched = rows.length;
+      const items = rows.slice(0, GOVERNANCE_MAX_ITEMS);
+      return { supported, archivedTotal: archivedIds.length, matched, items, truncated: matched > items.length, query };
+    },
+    async governanceUnarchive(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
+      const registry = ctx.get("workspaceRegistry");
+      if (registry === undefined || typeof registry.unarchiveSession !== "function" || !Array.isArray(registry.archivedSessionIds)) {
+        throw new BadRequestError("当前宿主不支持取消归档");
+      }
+      if (!registry.archivedSessionIds.includes(sessionId)) throw new BadRequestError("这条会话不在归档里");
+      await registry.unarchiveSession(sessionId);
+      return { sessionId, archived: false };
+    },
+    async governanceDelete(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
+      const toRecycle = optionalBoolean(payload, "toRecycle") ?? true;
+      const cfg = await config();
+      const lineage = await readLineage();
+      const children = lineage.edges.filter((edge) => edge.parent === sessionId && edge.child !== sessionId).map((edge) => edge.child);
+      if (children.length > 0) throw new BadRequestError(`还有 ${children.length} 条分叉挂在它下面，先处理子会话再删`);
+      const live = ctx.sessions.get(sessionId);
+      if (live?.running === true) throw new BadRequestError("会话正在运行，先停下再删");
+      const persistence = ctx.get("sessionPersistence");
+      const registry = ctx.get("workspaceRegistry");
+      let snapshot;
+      if (persistence !== undefined && typeof persistence.stat === "function") {
+        try { snapshot = await persistence.stat(sessionId); } catch {}
+      }
+      const rawPath = snapshot?.location?.path;
+      const artifactPath = typeof rawPath === "string" && rawPath !== "" ? resolve(rawPath) : undefined;
+      const artifactInside = artifactPath !== undefined && isSameOrInside(artifactPath, sessionsRoot());
+      // 1) 先落回收站（会话日志文件 + 元数据）；写不进回收站就整个中止，不删
+      let recycleId = null;
+      const now = Date.now();
+      if (toRecycle) {
+        const days = recycleDaysOf(cfg);
+        const candidate = `rec-${now.toString(36)}-${randomBytes(3).toString("hex")}`;
+        const dir = join(recycleRoot(), candidate);
+        try {
+          await mkdir(dir, { recursive: true });
+          let stored = false;
+          let bytes = 0;
+          if (artifactPath !== undefined && artifactInside && await pathExists(artifactPath)) {
+            await copyFile(artifactPath, join(dir, "artifact.bin"));
+            stored = true;
+            try { bytes = (await stat(artifactPath)).size; } catch {}
+          }
+          const meta = {
+            schema: RECYCLE_SCHEMA,
+            recycleId: candidate,
+            sessionId,
+            deletedAt: now,
+            expiresAt: now + days * 24 * 60 * 60 * 1000,
+            header: snapshot?.header ?? null,
+            cwd: typeof snapshot?.header?.cwd === "string" ? snapshot.header.cwd : null,
+            edge: lineage.edges.find((edge) => edge.child === sessionId) ?? null,
+            artifact: { stored, originalPath: stored ? artifactPath : null, bytes }
+          };
+          await writeAtomic(join(dir, "meta.json"), JSON.stringify(meta));
+          recycleId = candidate;
+        } catch (error) {
+          try { await rm(dir, { recursive: true, force: true }); } catch {}
+          throw new BadRequestError(`写入回收站失败，未删除：${error?.message ?? String(error)}`);
+        }
+      }
+      // 2) 优先宿主 deleteSession（整组删除、带锁）；宿主不可用 / 不支持 / 不认识时兜底自管删文件
+      let method = "";
+      let deleted = [];
+      let hostDeleteError = null;
+      try {
+        if (registry !== undefined && typeof registry.deleteSession === "function") {
+          try {
+            const out = await registry.deleteSession(sessionId);
+            deleted = Array.isArray(out) ? [...out] : [sessionId];
+            method = "host";
+          } catch (error) {
+            const name = error?.constructor?.name ?? "";
+            const message = String(error?.message ?? "");
+            const canFallback = /Unsupported|UnknownSession/.test(name) || /not supported|unsupported|unknown session/i.test(message);
+            if (!canFallback) throw error;
+            hostDeleteError = `${name || "Error"}: ${message}`.slice(0, 300);
+          }
+        }
+        if (method === "") {
+          if (!artifactInside) throw new BadRequestError("宿主不支持删除，且找不到可安全删除的会话文件");
+          // JSONL 后端一条会话是一个目录（sessions/<工作区>/<会话 id>/<日志文件>）：删整个会话目录，别只删其中一个日志文件留下空壳。
+          const artifactDir = dirname(artifactPath);
+          const relDir = relative(sessionsRoot(), artifactDir);
+          const dirSegments = relDir.split(sep).filter((seg) => seg !== "" && seg !== ".");
+          const canRemoveDir = snapshot?.location?.kind === "jsonl" && dirSegments.length >= 2 && dirSegments.length <= 3 && !dirSegments.includes("..") && isSameOrInside(artifactDir, sessionsRoot());
+          if (canRemoveDir) await rm(artifactDir, { recursive: true, force: true });
+          else await rm(artifactPath, { force: true });
+          // 兜底删完后，尽力把宿主归档集里的残留 id 摘掉，别让它挂在「已归档」列表里
+          if (registry !== undefined && typeof registry.unarchiveSession === "function" && Array.isArray(registry.archivedSessionIds) && registry.archivedSessionIds.includes(sessionId)) {
+            try { await registry.unarchiveSession(sessionId); } catch {}
+          }
+          deleted = [sessionId];
+          method = "self";
+        }
+      } catch (error) {
+        if (recycleId !== null) { try { await rm(join(recycleRoot(), recycleId), { recursive: true, force: true }); } catch {} }
+        if (error instanceof BadRequestError) throw error;
+        throw new BadRequestError(`删除失败：${error?.message ?? String(error)}`);
+      }
+      return { sessionId, method, deleted, recycled: recycleId !== null, recycleId, ...(hostDeleteError === null ? {} : { hostDeleteError }) };
+    },
+    async recycleList() {
+      const cfg = await config();
+      const days = recycleDaysOf(cfg);
+      const autoPurge = cfg.recycleAutoPurge !== false;
+      let entries = [];
+      try { entries = await readdir(recycleRoot(), { withFileTypes: true }); } catch {}
+      const items = [];
+      const purged = [];
+      const now = Date.now();
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !RECYCLE_ID_RE.test(entry.name)) continue;
+        const dir = join(recycleRoot(), entry.name);
+        const meta = await readRecycleMeta(dir);
+        if (meta === null) {
+          if (autoPurge) { try { await rm(dir, { recursive: true, force: true }); purged.push(entry.name); } catch {} }
+          continue;
+        }
+        const expiresAt = Number.isFinite(meta.expiresAt) && meta.expiresAt > 0
+          ? meta.expiresAt
+          : (Number.isFinite(meta.deletedAt) ? meta.deletedAt + days * 24 * 60 * 60 * 1000 : 0);
+        if (autoPurge && expiresAt > 0 && now > expiresAt) {
+          try { await rm(dir, { recursive: true, force: true }); purged.push(entry.name); continue; } catch {}
+        }
+        let bytes = 0;
+        try { bytes = await dirBytes(dir); } catch {}
+        items.push({
+          recycleId: entry.name,
+          sessionId: typeof meta.sessionId === "string" ? meta.sessionId : "",
+          deletedAt: Number.isFinite(meta.deletedAt) ? meta.deletedAt : null,
+          expiresAt,
+          bytes,
+          cwd: typeof meta.cwd === "string" ? meta.cwd : null,
+          edge: meta.edge === null || meta.edge === undefined ? null : meta.edge,
+          hasArtifact: meta.artifact?.stored === true
+        });
+      }
+      items.sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0) || (a.recycleId < b.recycleId ? -1 : 1));
+      return { days, autoPurge, items, purged };
+    },
+    async recycleRestore(payload) {
+      const recycleId = requireString(payload, "recycleId");
+      if (!RECYCLE_ID_RE.test(recycleId)) throw new BadRequestError("回收站条目不合法");
+      const dir = join(recycleRoot(), recycleId);
+      const meta = await readRecycleMeta(dir);
+      if (meta === null) throw new BadRequestError("回收站条目不存在");
+      const original = typeof meta.artifact?.originalPath === "string" ? resolve(meta.artifact.originalPath) : null;
+      if (meta.artifact?.stored !== true || original === null) throw new BadRequestError("这条回收站记录没有保存会话文件，无法还原");
+      if (!isSameOrInside(original, sessionsRoot())) throw new BadRequestError("会话文件原位置不在会话目录内，拒绝还原");
+      if (await pathExists(original)) throw new BadRequestError("原位置已有同名文件，未覆盖");
+      const stored = join(dir, "artifact.bin");
+      if (!(await pathExists(stored))) throw new BadRequestError("回收站里的会话文件丢失");
+      await mkdir(dirname(original), { recursive: true });
+      await copyFile(stored, original);
+      await rm(dir, { recursive: true, force: true });
+      return { sessionId: typeof meta.sessionId === "string" ? meta.sessionId : "", restored: true, path: original };
+    },
+    async recyclePurge(payload) {
+      const recycleId = typeof payload?.recycleId === "string" && payload.recycleId !== "" ? payload.recycleId : null;
+      if (recycleId !== null) {
+        if (!RECYCLE_ID_RE.test(recycleId)) throw new BadRequestError("回收站条目不合法");
+        const dir = join(recycleRoot(), recycleId);
+        if (!(await pathExists(dir))) throw new BadRequestError("回收站条目不存在");
+        await rm(dir, { recursive: true, force: true });
+        return { removed: 1 };
+      }
+      let removed = 0;
+      let entries = [];
+      try { entries = await readdir(recycleRoot(), { withFileTypes: true }); } catch {}
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !RECYCLE_ID_RE.test(entry.name)) continue;
+        try { await rm(join(recycleRoot(), entry.name), { recursive: true, force: true }); removed += 1; } catch {}
+      }
+      return { removed };
     }
   };
 

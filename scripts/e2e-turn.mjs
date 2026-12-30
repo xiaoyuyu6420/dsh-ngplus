@@ -707,6 +707,78 @@ async function main() {
     JSON.stringify({ mode: fBaseline.mode, restored: fBaseline.restored, deleted: fBaseline.deleted, files: fBaseline.files }).slice(0, 300),
   );
 
+  // ---------- G：0.3.0 M6 归档治理（真机 workspaceRegistry：归档集枚举 / 取消归档 / 删除进回收站 / 还原） ----------
+  if (forkChildId !== "") {
+    {
+      await rpc("workspace/archiveSession", { request: { sessionId: forkChildId } });
+      const gList = await pluginApi("governanceList", {});
+      const gItem = (gList?.items ?? []).find((item) => item.sessionId === forkChildId);
+      check(
+        "G1 governanceList 列出宿主归档集里的子会话（带 lineage 摘要与父会话）",
+        gList?.supported === true && gItem !== undefined && gItem.exists === true
+          && gItem.edge?.parentId === sessionId && gItem.edge?.summary === "覆盖一次" && gItem.children === 0,
+        JSON.stringify({ supported: gList?.supported, total: gList?.archivedTotal, item: gItem }).slice(0, 320),
+      );
+      const gSearch = await pluginApi("governanceList", { query: "覆盖一次" });
+      check(
+        "G2 governanceList 摘要搜索命中这条子会话",
+        (gSearch?.items ?? []).some((item) => item.sessionId === forkChildId) && gSearch.matched >= 1,
+        JSON.stringify({ matched: gSearch?.matched, ids: (gSearch?.items ?? []).map((i) => i.sessionId) }).slice(0, 240),
+      );
+      const gUn = await pluginApi("governanceUnarchive", { sessionId: forkChildId });
+      const gList2 = await pluginApi("governanceList", {});
+      check(
+        "G3 governanceUnarchive 后宿主归档集移除该会话",
+        gUn?.archived === false && !(gList2?.items ?? []).some((item) => item.sessionId === forkChildId),
+        JSON.stringify({ un: gUn, after: (gList2?.items ?? []).map((i) => i.sessionId) }).slice(0, 240),
+      );
+      try { await rpc("workspace/archiveSession", { request: { sessionId: forkChildId } }); } catch {}
+      let gDel = null;
+      try {
+        gDel = await pluginApi("governanceDelete", { sessionId: forkChildId, toRecycle: true });
+      } catch (error) {
+        // 宿主还攥着这条会话的活动写句柄（例如刚 fork 出来的 live 会话）时，宿主 deleteSession 会拒绝；
+        // 插件按设计不绕过宿主强行删，原样 400 并带上原因。完整删除/回收/还原链路由 0.3 真机与 test-host 覆盖。
+        if (!/active write handle|already owned/i.test(String(error.message))) throw error;
+        const gRecBlocked = await pluginApi("recycleList", {});
+        check(
+          "G4 宿主写句柄占用时 governanceDelete 拒绝并说明原因，且不写回收站",
+          /active write handle|already owned/i.test(String(error.message)) && !(gRecBlocked?.items ?? []).some((item) => item.sessionId === forkChildId),
+          String(error.message).slice(0, 200),
+        );
+        warn("G4-G6 删除链路跳过：宿主仍持有活动写句柄（先关会话再删）", String(error.message).slice(0, 120));
+      }
+      if (gDel !== null) {
+        const gRec = await pluginApi("recycleList", {});
+        const gRecItem = (gRec?.items ?? []).find((item) => item.recycleId === gDel?.recycleId);
+        check(
+          "G4 governanceDelete 优先宿主 deleteSession（不可用时自管兜底），先进回收站（默认 30 天）",
+          (gDel?.method === "host" || gDel?.method === "self") && gDel?.recycled === true && Array.isArray(gDel.deleted) && gDel.deleted.includes(forkChildId)
+            && gRecItem !== undefined && gRecItem.sessionId === forkChildId && gRecItem.hasArtifact === true
+            && gRecItem.expiresAt - gRecItem.deletedAt === 30 * 24 * 3600 * 1000,
+          JSON.stringify({ del: gDel, rec: gRecItem }).slice(0, 360),
+        );
+        const gTreeAfter = await pluginApi("lineageTree", { sessionId });
+        const gChildNode = (gTreeAfter?.nodes ?? []).find((node) => node.id === forkChildId);
+        const gListAfter = await pluginApi("governanceList", {});
+        check(
+          "G5 删除后图谱节点仍保留（摘要/父子关系不丢）；归档列表不再含它；父会话检查点目录不被误清",
+          gChildNode !== undefined && gChildNode.parentId === sessionId && gChildNode.summary === "覆盖一次"
+            && !(gListAfter?.items ?? []).some((item) => item.sessionId === forkChildId)
+            && fs.existsSync(path.join(home, "storages", "dsh-ngplus", sessionId)),
+          JSON.stringify({ node: gChildNode, archivedAfter: (gListAfter?.items ?? []).map((i) => i.sessionId) }).slice(0, 320),
+        );
+        const gRes = await pluginApi("recycleRestore", { recycleId: gDel.recycleId });
+        const gRec2 = await pluginApi("recycleList", {});
+        check(
+          "G6 recycleRestore 把会话日志文件还原到原位置，回收站条目清空",
+          gRes?.restored === true && typeof gRes.path === "string" && fs.existsSync(gRes.path) && (gRec2?.items ?? []).length === 0,
+          JSON.stringify(gRes).slice(0, 240),
+        );
+      }
+    }
+  }
+
   // ---------- A5：全程无 crash / 无插件报错 ----------
   // 交叉校验：宿主自己的会话日志里也必须有 turn/end，且 seq 与插件检查点的 endSeq 一一对应。
   let logTurnEnds = [];
