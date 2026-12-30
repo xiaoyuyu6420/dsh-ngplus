@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "title": "世界线：会话回退与快捷操作",
+    "description": "在任意提问之前回退：分叉新会话，原会话归档；可选按轮检查点还原工作区文件（认 .gitignore，不需要 git）。输入框旁附「快捷」菜单：常用提示词、输入历史、一键继续、收藏、复制本轮、休息提醒。"
+  },
+  "rollback": "回退到此",
+  "rollbackConfirm": "确认回退？将从这条提问之前分叉新会话，原会话移入归档",
+  "rollbackBusy": "回退中…",
+  "rollbackDone": "已回退：还原 {restored} 个文件，删除 {deleted} 个",
+  "rollbackNone": "本会话没有可还原的文件记录",
+  "restoreFiles": "同时还原工作区文件",
+  "edit": "修改并重发",
+  "editBusy": "处理中…",
+  "branchOnly": "仅分叉对话（不动文件）",
+  "cancel": "取消",
+  "confirm": "确认",
+  "errorPrefix": "操作失败：",
+  "phrasePanel": "常用提示词",
+  "phraseAdd": "保存当前草稿",
+  "phraseEdit": "编辑短语",
+  "phraseSave": "保存",
+  "phraseClear": "清空",
+  "phraseEmpty": "暂无短语",
+  "phraseHint": "每行一条短语"
+}

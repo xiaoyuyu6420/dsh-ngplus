@@ -1,0 +1,91 @@
+{
+  "name": "@xiaoyuyu6420/dsh-worldline",
+  "version": "0.1.0",
+  "description": "世界线 Worldline：DSH 的时光机插件。回退到任意提问之前（分叉新会话、原会话归档），可选按轮检查点还原工作区文件（认 .gitignore，不需要 git）；输入框旁附快捷菜单。备份/换机模块规划中。Worldline: a time-machine plugin for DeepSeek Harness — fork-rewind with per-turn file restore, plus a Quick menu; backup module on the roadmap.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "install.sh",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "docs/INSTALL.md"
+  ],
+  "keywords": [
+    "archive",
+    "checkpoint",
+    "content-addressed",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "fork",
+    "gitignore",
+    "input-history",
+    "quick-actions",
+    "restore",
+    "revert",
+    "rewind",
+    "rollback",
+    "steins-gate",
+    "time-machine",
+    "undo",
+    "workspace",
+    "worldline",
+    "会话回退",
+    "回退",
+    "复制本轮",
+    "工作区还原",
+    "快捷操作",
+    "撤销",
+    "检查点",
+    "输入历史",
+    "还原"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.3.0-rc.1 <0.4.0 || >=0.4.0-rc.1 <0.4.1-0"
+  },
+  "scripts": {
+    "test": "node scripts/test-host.mjs --strict",
+    "test:client": "node scripts/check-client-static.mjs --strict",
+    "test:contract": "node scripts/check-runtime-contract.mjs",
+    "test:e2e": "node scripts/e2e-host.mjs",
+    "test:e2e:turn": "node scripts/e2e-turn.mjs",
+    "verify": "node scripts/test-host.mjs --strict && node scripts/check-client-static.mjs --strict && node scripts/check-runtime-contract.mjs && node scripts/e2e-host.mjs && node scripts/e2e-turn.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiaoyuyu6420/dsh-worldline.git"
+  },
+  "homepage": "https://github.com/xiaoyuyu6420/dsh-worldline#readme",
+  "bugs": {
+    "url": "https://github.com/xiaoyuyu6420/dsh-worldline/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

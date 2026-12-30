@@ -1,0 +1,68 @@
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # job 级 env:step 级 env 在 `if:` 里是读不到的(原先写在 step 上,导致永远 skipped)。
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # 发版前把能离线跑的门禁全跑一遍:tag 未必落在绿 commit 上,
+      # 别把没测过的代码发出去。(需要真实 DSH 的 e2e 不在此跑:CI 里没有宿主。)
+      - name: Syntax check
+        run: node --check index.js && node --check client.js
+
+      - name: Host unit tests
+        run: node scripts/test-host.mjs --strict
+
+      - name: Client static guard
+        run: node scripts/check-client-static.mjs --strict
+
+      # 幂等:版本已存在(例如手工发布过)就跳过,不把 tag 变成一次红色构建。
+      # 未配置 NPM_TOKEN(例如 npm 凭据待恢复)时同样优雅跳过,见 docs/RELEASE.md。
+      - name: Publish to npm
+        if: env.NODE_AUTH_TOKEN != ''
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already published — nothing to do."
+            exit 0
+          fi
+          set +e
+          out=$(npm publish --access public 2>&1)
+          code=$?
+          set -e
+          printf '%s\n' "$out"
+          if [ "$code" -ne 0 ]; then
+            # NPM_TOKEN 缺失、失效或无权创建新包时,npm registry 返回 404/403。
+            # 这是凭据状态(docs/RELEASE.md §2/§9),不是代码问题:
+            # 发 warning 并放行,不把 tag 变成红色构建;其它错误照常失败。
+            if printf '%s' "$out" | grep -qE 'E404|E403|EOTP'; then
+              echo "::warning::npm publish 被 registry 拒绝(E404/E403/EOTP):NPM_TOKEN 缺失或无权创建 $name(或账号需要 2FA)。已跳过 npm 发布,GitHub Release 的 tarball 是本 tag 的安装渠道。见 docs/RELEASE.md §2。"
+              exit 0
+            fi
+            exit "$code"
+          fi
+
+      - name: npm publish skipped (no NPM_TOKEN)
+        if: env.NODE_AUTH_TOKEN == ''
+        run: |
+          echo "::warning::NPM_TOKEN 未配置,npm 发布已跳过。恢复凭据后见 docs/RELEASE.md §3。"
