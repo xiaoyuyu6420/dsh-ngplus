@@ -115,8 +115,14 @@ async function hashFile(path) {
 async function writeAtomic(targetPath, data) {
   const tmpPath = `${targetPath}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
   await mkdir(dirname(targetPath), { recursive: true });
-  await writeFile(tmpPath, data);
-  await rename(tmpPath, targetPath);
+  try {
+    await writeFile(tmpPath, data);
+    await rename(tmpPath, targetPath);
+  } catch (error) {
+    // 写盘失败不留半截临时文件，避免 .tmp 残留在检查点 / 存档目录里累积。
+    try { await rm(tmpPath, { force: true }); } catch {}
+    throw error;
+  }
 }
 
 async function walkWorkspace(root, options = {}, previousFiles) {
@@ -407,6 +413,45 @@ async function collectArchiveSources(rootAbs, prefix) {
   return out;
 }
 
+/**
+ * 0.3/0.4 真机上活动配置不在 home 根目录的 legacy settings.yaml/json，而在
+ * `profiles/<name>/cordis.patch.yml`（用户 patch 层）与 `profiles/<name>/package.json`
+ *（bundle 列表与依赖钉版）。这里只按白名单收这两份配置文件；node_modules、备份档、
+ * 状态目录与凭据类文件一律不收。
+ */
+const PROFILE_CONFIG_FILES = new Set(["cordis.patch.yml", "package.json"]);
+const PROFILE_SKIP_DIRS = new Set(["node_modules", ".plugin-manager", ".dsh-market", ".dsh-module-fallback"]);
+
+async function collectProfileSettings(home) {
+  const out = [];
+  const profilesRoot = join(home, "profiles");
+  let profiles;
+  try { profiles = await readdir(profilesRoot, { withFileTypes: true }); } catch { return out; }
+  for (const profile of profiles) {
+    if (!profile.isDirectory() || profile.isSymbolicLink()) continue;
+    if (!isSafeStorageSegment(profile.name) || PROFILE_SKIP_DIRS.has(profile.name)) continue;
+    const profileDir = join(profilesRoot, profile.name);
+    let files;
+    try { files = await readdir(profileDir, { withFileTypes: true }); } catch { continue; }
+    for (const file of files) {
+      if (!file.isFile() || file.isSymbolicLink()) continue;
+      if (!PROFILE_CONFIG_FILES.has(file.name)) continue;
+      if (/credentials|secret|token/i.test(file.name)) continue;
+      const abs = join(profileDir, file.name);
+      let info;
+      try { info = await stat(abs); } catch { continue; }
+      if (!info.isFile()) continue;
+      out.push({
+        path: `settings/profiles/${profile.name}/${file.name}`,
+        abs,
+        size: info.size,
+        mtimeMs: info.mtimeMs
+      });
+    }
+  }
+  return out;
+}
+
 function archiveSessionsOf(manifest) {
   const rows = new Map();
   for (const entry of manifest.entries) {
@@ -451,6 +496,12 @@ async function readManifest(id) {
   if (manifest === null || typeof manifest !== "object" || manifest.schema !== ARCHIVE_SCHEMA || manifest.id !== id || !Array.isArray(manifest.entries)) {
     throw new BadRequestError("存档清单损坏或版本不认识");
   }
+  // 丢掉形态不合规的条目（非对象 / 缺字符串路径），下游遍历就不会再被畸形条目
+  // 打出 TypeError 500；条目路径是否安全仍由 isSafeArchiveEntryPath 在各处再校验。
+  // 空存档（home 里暂时没有会话/设置/技能）是合法情形，不在这里判损坏。
+  manifest.entries = manifest.entries.filter(
+    (e) => e !== null && typeof e === "object" && typeof e.path === "string"
+  );
   return manifest;
 }
 
@@ -481,6 +532,7 @@ async function createArchive(label, maxArchives) {
       if (info.isFile()) sources.push({ path: `settings/${fileName}`, abs, size: info.size, mtimeMs: info.mtimeMs });
     } catch {}
   }
+  sources.push(...await collectProfileSettings(home));
   sources.push(...await collectArchiveSources(join(home, "skills"), "skills"));
 
   await mkdir(archivesRoot(), { recursive: true });

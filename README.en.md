@@ -18,7 +18,7 @@ If both do end up installed, NG+ backs off on its own: it reads the same profile
 
 Settings → Plugins → NG+ has an Archive panel:
 
-- **Back up now**: copies sessions (`$DSH_HOME/sessions/**`), settings (`settings.yaml` / `settings.json`) and skills (`$DSH_HOME/skills/**`) into `~/.dsh/storages/dsh-ngplus/archives/<id>/` with a SHA-256 for every file. `session.lock` and symlinks are skipped.
+- **Back up now**: copies sessions (`$DSH_HOME/sessions/**`), settings (legacy `settings.yaml` / `settings.json`, plus the live profile config `profiles/<name>/cordis.patch.yml` and `profiles/<name>/package.json`) and skills (`$DSH_HOME/skills/**`) into `~/.dsh/storages/dsh-ngplus/archives/<id>/` with a SHA-256 for every file. `session.lock`, symlinks, credential files (`.credentials*`), `node_modules` and config backup copies are skipped.
 - **Verify**: re-hashes every file and reports "N missing / M mismatched".
 - **Drill**: extracts the whole archive into a temp directory, re-checks every file, then cleans up — proof that it can actually be restored.
 - **Sessions**: lists the sessions inside the archive; "Restore" puts one session back under `$DSH_HOME/sessions/`. Refuses if the target already exists; archive files are hash-checked before writing.

@@ -16,6 +16,8 @@
     "cordis.patch.yml",
     "locale",
     "icon.svg",
+    "assets/",
+    "screenshots.json",
     "install.sh",
     "README.md",
     "README.en.md",
