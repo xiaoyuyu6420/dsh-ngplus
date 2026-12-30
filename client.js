@@ -401,7 +401,7 @@ window.__ModuleLoader__.load({
      * Never throws. Restoring files happens best-effort — a restore failure
      * still leaves the conversation cut complete, and is reported separately.
      */
-    async function cutBefore(ctx, sessionId, boundarySeqOrNull, restoreFiles, draftText) {
+    async function cutBefore(ctx, sessionId, boundarySeqOrNull, restoreFiles, draftText, summaryText) {
       await cancelIfRunning(ctx, sessionId);
       const cut = { childId: null, restore: null, restoreError: "" };
       const createOrFork = async () => {
@@ -439,6 +439,16 @@ window.__ModuleLoader__.load({
         // Archive only after the child exists and was opened: a failed fork keeps
         // the current session selectable instead of archiving it for nothing.
         await archive(ctx, sessionId);
+        // 0.3.0 M4: 宿主不持久化普通 fork 的父子关系，二周目自己记边（尽力而为，失败不影响回退）。
+        const summarySource = typeof summaryText === "string" && summaryText !== "" ? summaryText : (typeof draftText === "string" ? draftText : "");
+        try {
+          void callApi("lineageRecord", {
+            childSessionId: cut.childId,
+            parentSessionId: sessionId,
+            atSeq: boundarySeqOrNull,
+            summary: summarySource
+          }).catch(() => void 0);
+        } catch {}
       }
       return cut;
     }
@@ -753,7 +763,7 @@ window.__ModuleLoader__.load({
       const doRollback = async (restore, draftText) => {
         setBusy(true);
         setNote(null);
-        const result = await runGuarded(() => cutBefore(ctx, sessionId, info.boundarySeq, restore, draftText));
+        const result = await runGuarded(() => cutBefore(ctx, sessionId, info.boundarySeq, restore, draftText, info.userText));
         if (!result.ok) {
           setBusy(false);
           show(t("errorPrefix") + result.message, "error");
@@ -841,7 +851,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setNote(null);
         const result = await runGuarded(async () => {
-          const cut = await cutBefore(ctx, sessionId, info.boundarySeq, false, undefined);
+          const cut = await cutBefore(ctx, sessionId, info.boundarySeq, false, undefined, info.userText);
           if (cut.childId === null) return { ok: false };
           for (let attempt = 0; attempt < 40; attempt += 1) {
             const sent = await sendText(ctx, cut.childId, info.userText);

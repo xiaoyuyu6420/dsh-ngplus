@@ -214,7 +214,7 @@ M4 分叉映射落盘 → M5 图谱视图 + 头部入口 → M8 回退前 diff �
 ### 11.5 0.3.0 里程碑进度
 
 - [x] **M1 导出/导入 ZIP**（2026-12-30）：`lib/zip.js`（零依赖 STORE 写 / STORE+DEFLATE 读、CRC32、条目名/符号链接/zip bomb 边界）；`/dsh-ngplus/transfer/export|import` 二进制路由；清单 `ngplus-export.json` 带逐文件 sha256；导入先 dryRun 预览、同名跳过不覆盖、清单外/篡改/截断整包拒绝不落盘、已有 `lineage.json` 按 child 合并；客户端存档面板加导出/导入按钮与预览确认条；`locale/*.json` 同步。门禁：host 单测 32/32、client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 22/22、e2e-archive 48/48（含 D 段 9 项），两端一致。设计记录见 [m1-export-import.md](m1-export-import.md)。
-- [ ] M4 分叉映射落盘
+- [x] **M4 分叉映射落盘**（2026-12-30）：`lineage.json`（`{ schema: 1, edges: [{ child, parent, atSeq, summary, createdAt }] }`）落 `storages/dsh-ngplus/`；宿主 API `lineageRecord`（校验 / 摘要折叠截断 80 / 幂等覆盖 / 环拒绝 / 串行链并发不丢 / `maxLineageEdges` 默认 2000 剪枝）、`lineageTree`（连通块 = 祖先 + 后代，附带 live/冷会话 `exists` 与 `cwd`，取不到为 null）；客户端 `cutBefore` 在分叉并归档成功后尽力而为记边（回退/编辑重问/重新生成三处都带原问题摘要），失败不影响回退；坏 `lineage.json` 容错为空；M1 导入对已有 lineage 按 child 合并。门禁：host 单测 35/35（+3 用例）、client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 30/30（+E 段 8 项真机 fork→record→tree）、e2e-archive 48/48，两端一致。设计见 [m4-lineage.md](m4-lineage.md)。
 - [ ] M5 图谱视图 + 头部入口
 - [ ] M8 回退前 diff 预览
 - [ ] M6 归档治理 v1

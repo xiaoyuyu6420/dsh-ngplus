@@ -872,6 +872,59 @@ async function readRawBody(req, limit) {
   return Buffer.concat(chunks);
 }
 
+// ---- 0.3.0 M4 分叉映射（lineage.json） ----
+// 宿主不为普通 fork 会话持久化父子关系（子会话头只有 meta + isSeeded），
+// 所以「二周目」自己记边：child → (parent, atSeq, summary)。存 storages/dsh-ngplus/lineage.json，
+// schema 与导出/导入（mergeLineageData）共用：{ schema: 1, edges: [{ child, parent, atSeq, summary, createdAt }] }。
+const LINEAGE_SCHEMA = 1;
+const MAX_LINEAGE_EDGES_DEFAULT = 2000;
+const MAX_LINEAGE_SUMMARY = 80;
+
+function lineageFile() { return join(storageRoot(), "lineage.json"); }
+
+function cleanLineageSummary(value) {
+  if (typeof value !== "string") return "";
+  const flat = value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
+  return flat.length > MAX_LINEAGE_SUMMARY ? `${flat.slice(0, MAX_LINEAGE_SUMMARY - 1)}…` : flat;
+}
+
+function normalizeLineageEdge(raw) {
+  if (raw === null || typeof raw !== "object") return null;
+  if (typeof raw.child !== "string" || typeof raw.parent !== "string") return null;
+  if (!isSafeStorageSegment(raw.child) || !isSafeStorageSegment(raw.parent)) return null;
+  if (raw.child === raw.parent) return null;
+  return {
+    child: raw.child,
+    parent: raw.parent,
+    atSeq: Number.isInteger(raw.atSeq) && raw.atSeq >= 0 ? raw.atSeq : null,
+    summary: cleanLineageSummary(raw.summary ?? ""),
+    createdAt: Number.isFinite(raw.createdAt) && raw.createdAt > 0 ? Math.trunc(raw.createdAt) : Date.now()
+  };
+}
+
+/** 容错解析：坏文件/坏条目当作没有，不抛；同一 child 只保留第一条。 */
+function parseLineage(raw) {
+  try {
+    const value = JSON.parse(raw);
+    if (value === null || typeof value !== "object" || value.schema !== LINEAGE_SCHEMA || !Array.isArray(value.edges)) {
+      return { schema: LINEAGE_SCHEMA, edges: [] };
+    }
+    const seen = new Set();
+    const edges = [];
+    for (const item of value.edges) {
+      const edge = normalizeLineageEdge(item);
+      if (edge === null || seen.has(edge.child)) continue;
+      seen.add(edge.child);
+      edges.push(edge);
+    }
+    return { schema: LINEAGE_SCHEMA, edges };
+  } catch { return { schema: LINEAGE_SCHEMA, edges: [] }; }
+}
+
+async function readLineage() {
+  try { return parseLineage(await readFile(lineageFile(), "utf8")); } catch { return { schema: LINEAGE_SCHEMA, edges: [] }; }
+}
+
 async function dirBytes(dir) {
   let total = 0;
   let entries;
@@ -928,6 +981,7 @@ async function loadConfig() {
       ...(typeof parsed.gitCommitPrefix === "string" ? { gitCommitPrefix: parsed.gitCommitPrefix } : {}),
       ...(typeof parsed.archive === "boolean" ? { archive: parsed.archive } : {}),
       ...(typeof parsed.maxArchives === "number" ? { maxArchives: parsed.maxArchives } : {}),
+      ...(typeof parsed.maxLineageEdges === "number" ? { maxLineageEdges: parsed.maxLineageEdges } : {}),
       ...(typeof parsed.maxCheckpointSessions === "number" ? { maxCheckpointSessions: parsed.maxCheckpointSessions } : {}),
       ...(typeof parsed.maxCheckpointBytes === "number" ? { maxCheckpointBytes: parsed.maxCheckpointBytes } : {})
     };
@@ -1251,6 +1305,12 @@ function apply(ctx) {
     return [];
   }
 
+  let lineageChain = Promise.resolve();
+  const runLineage = (task) => {
+    const next = lineageChain.then(task, task);
+    lineageChain = next.catch(() => void 0);
+    return next;
+  };
   let transferChain = Promise.resolve();
   const runTransfer = (task) => {
     const next = transferChain.then(task, task);
@@ -1341,6 +1401,116 @@ function apply(ctx) {
       if (enabled === undefined) throw new BadRequestError('缺少布尔字段 "enabled"');
       await patchConfig({ archive: enabled });
       return { enabled };
+    },
+    // 0.3.0 M4：回退/分叉成功后由客户端记一条边（幂等：同一 child 覆盖）。
+    async lineageRecord(payload) {
+      const child = requireString(payload, "childSessionId");
+      const parent = requireString(payload, "parentSessionId");
+      if (!isSafeStorageSegment(child) || !isSafeStorageSegment(parent)) throw new BadRequestError("会话 ID 不合法");
+      if (child === parent) throw new BadRequestError("childSessionId 与 parentSessionId 不能相同");
+      let atSeq = null;
+      if (payload.atSeq !== undefined && payload.atSeq !== null) {
+        if (!Number.isInteger(payload.atSeq) || payload.atSeq < 0) throw new BadRequestError('"atSeq" 必须是非负整数');
+        atSeq = payload.atSeq;
+      }
+      const summary = cleanLineageSummary(payload.summary ?? "");
+      const cfg = await config();
+      const maxEdges = Number.isInteger(cfg.maxLineageEdges) && cfg.maxLineageEdges > 0 ? cfg.maxLineageEdges : MAX_LINEAGE_EDGES_DEFAULT;
+      return await runLineage(async () => {
+        const data = await readLineage();
+        const parentOf = new Map(data.edges.map((edge) => [edge.child, edge.parent]));
+        // 环检查：从新 parent 一路往上，走回 child 就拒绝
+        let cursor = parent;
+        const visited = new Set();
+        while (typeof cursor === "string" && !visited.has(cursor)) {
+          if (cursor === child) throw new BadRequestError("分叉关系会形成环");
+          visited.add(cursor);
+          cursor = parentOf.get(cursor);
+        }
+        const edge = { child, parent, atSeq, summary, createdAt: Date.now() };
+        const index = data.edges.findIndex((item) => item.child === child);
+        let edges;
+        if (index >= 0) {
+          edge.createdAt = data.edges[index].createdAt ?? edge.createdAt;
+          edges = data.edges.map((item, i) => (i === index ? edge : item));
+        } else {
+          edges = [...data.edges, edge];
+        }
+        const pruned = edges.length > maxEdges ? edges.length - maxEdges : 0;
+        if (pruned > 0) edges = edges.slice(pruned);
+        await writeAtomic(lineageFile(), Buffer.from(JSON.stringify({ schema: LINEAGE_SCHEMA, edges })));
+        return { edge, edges: edges.length, pruned, replaced: index >= 0 };
+      });
+    },
+    // 0.3.0 M4：取 sessionId 所在分叉连通块（祖先 + 后代），节点附带存活/工作目录（取不到就是 null）。
+    async lineageTree(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
+      const data = await readLineage();
+      const edgeOf = new Map();
+      const childrenOf = new Map();
+      for (const edge of data.edges) {
+        edgeOf.set(edge.child, edge);
+        if (!childrenOf.has(edge.parent)) childrenOf.set(edge.parent, []);
+        childrenOf.get(edge.parent).push(edge.child);
+      }
+      const ids = new Set([sessionId]);
+      let cursor = sessionId;
+      while (edgeOf.has(cursor)) {
+        const up = edgeOf.get(cursor).parent;
+        if (ids.has(up)) break;
+        ids.add(up);
+        cursor = up;
+      }
+      const queue = [...ids];
+      while (queue.length > 0) {
+        const id = queue.shift();
+        for (const child of childrenOf.get(id) ?? []) {
+          if (!ids.has(child)) { ids.add(child); queue.push(child); }
+        }
+      }
+      const persistence = ctx.get("sessionPersistence");
+      const nodes = [];
+      for (const id of ids) {
+        const edge = edgeOf.get(id);
+        let exists = null;
+        let cwd = null;
+        const live = ctx.sessions.get(id);
+        const liveCwd = live?.header?.cwd;
+        if (live !== undefined) {
+          exists = true;
+          if (typeof liveCwd === "string" && liveCwd !== "") cwd = liveCwd;
+        } else if (persistence !== undefined && typeof persistence.stat === "function") {
+          try {
+            const snapshot = await persistence.stat(id);
+            if (snapshot === undefined || snapshot === null) { exists = false; }
+            else {
+              exists = true;
+              if (typeof snapshot?.header?.cwd === "string" && snapshot.header.cwd !== "") cwd = snapshot.header.cwd;
+            }
+          } catch { exists = false; }
+        }
+        nodes.push({
+          id,
+          parentId: edge?.parent ?? null,
+          atSeq: edge?.atSeq ?? null,
+          summary: edge?.summary ?? "",
+          createdAt: edge?.createdAt ?? null,
+          exists,
+          cwd,
+          isCurrent: id === sessionId
+        });
+      }
+      const depthOf = (id) => {
+        let depth = 0;
+        let walk = id;
+        const seen = new Set();
+        while (edgeOf.has(walk) && !seen.has(walk)) { seen.add(walk); walk = edgeOf.get(walk).parent; depth += 1; }
+        return depth;
+      };
+      nodes.sort((a, b) => depthOf(a.id) - depthOf(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const root = nodes.find((node) => node.parentId === null)?.id ?? sessionId;
+      return { sessionId, root, nodes, edges: data.edges.filter((edge) => ids.has(edge.child)).length };
     }
   };
 

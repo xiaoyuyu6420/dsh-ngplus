@@ -603,6 +603,85 @@ async function main() {
     `B=${fs.existsSync(path.join(workspace, "B.txt"))} C=${fs.existsSync(path.join(workspace, "C.txt"))}`,
   );
 
+  // ---------- E：0.3.0 M4 分叉映射（真机 fork → lineageRecord → lineageTree） ----------
+  let forkChildId = "";
+  try {
+    const forked = await rpc("session/fork", { request: { sessionId, atSeq: atSeqTurn1 } });
+    forkChildId = typeof forked?.sessionId === "string" ? forked.sessionId : "";
+  } catch (error) {
+    warn("session/fork 调用失败，跳过 E 段分叉映射断言", error.message);
+  }
+  if (forkChildId !== "") {
+    check("E1 RPC session/fork 在 atSeq=turn-1 切出真实子会话", forkChildId !== "" && forkChildId !== sessionId, `child=${forkChildId}`);
+
+    const eRecord = await pluginApi("lineageRecord", {
+      childSessionId: forkChildId,
+      parentSessionId: sessionId,
+      atSeq: atSeqTurn1,
+      summary: "  第一条问题\n（e2e 分叉）  ",
+    });
+    check(
+      "E2 lineageRecord 落盘：返回边字段正确、摘要折叠空白",
+      eRecord?.edge?.child === forkChildId
+        && eRecord.edge.parent === sessionId
+        && eRecord.edge.atSeq === atSeqTurn1
+        && eRecord.edge.summary === "第一条问题 （e2e 分叉）"
+        && eRecord.edges === 1,
+      JSON.stringify(eRecord).slice(0, 240),
+    );
+
+    const lineageOnDisk = JSON.parse(readIfExists(path.join(home, "storages", "dsh-ngplus", "lineage.json")) ?? "{}");
+    check(
+      "E3 lineage.json 真写盘（schema=1、一条边、child 对得上）",
+      lineageOnDisk?.schema === 1 && Array.isArray(lineageOnDisk.edges)
+        && lineageOnDisk.edges.length === 1 && lineageOnDisk.edges[0].child === forkChildId,
+      JSON.stringify(lineageOnDisk).slice(0, 240),
+    );
+
+    const eTree = await pluginApi("lineageTree", { sessionId: forkChildId });
+    const eNodes = eTree?.nodes ?? [];
+    const eChild = eNodes.find((node) => node.id === forkChildId);
+    const eParent = eNodes.find((node) => node.id === sessionId);
+    check(
+      "E4 lineageTree(子会话)：连通块含父子两点、root=父、child 带 atSeq 与 isCurrent",
+      eTree?.root === sessionId
+        && eNodes.length === 2
+        && eParent?.parentId === null && eParent?.isCurrent === false
+        && eChild?.parentId === sessionId && eChild?.atSeq === atSeqTurn1 && eChild?.isCurrent === true
+        && eTree.edges === 1,
+      JSON.stringify(eTree).slice(0, 320),
+    );
+    check(
+      "E5 lineageTree 能识别父子会话存活（exists=true）",
+      eChild?.exists === true && eParent?.exists === true,
+      `child.exists=${eChild?.exists} parent.exists=${eParent?.exists}`,
+    );
+
+    const eTreeFromParent = await pluginApi("lineageTree", { sessionId });
+    check(
+      "E6 lineageTree(父会话)：拿到同一个连通块，root 仍是父",
+      eTreeFromParent?.root === sessionId && (eTreeFromParent.nodes ?? []).length === 2,
+      JSON.stringify(eTreeFromParent).slice(0, 240),
+    );
+
+    const eOverwrite = await pluginApi("lineageRecord", {
+      childSessionId: forkChildId,
+      parentSessionId: sessionId,
+      atSeq: atSeqTurn1,
+      summary: "覆盖一次",
+    });
+    check(
+      "E7 同 child 再次 lineageRecord：幂等覆盖（replaced=true、边数仍为 1）",
+      eOverwrite?.replaced === true && eOverwrite.edges === 1,
+      JSON.stringify(eOverwrite).slice(0, 200),
+    );
+
+    let cycleStatus = 0;
+    try { await pluginApi("lineageRecord", { childSessionId: sessionId, parentSessionId: forkChildId }); }
+    catch (error) { cycleStatus = Number(/HTTP (\d+)/.exec(error.message)?.[1] ?? 0); }
+    check("E8 反向成环被 400 拒绝", cycleStatus === 400, `HTTP ${cycleStatus}`);
+  }
+
   // ---------- A5：全程无 crash / 无插件报错 ----------
   // 交叉校验：宿主自己的会话日志里也必须有 turn/end，且 seq 与插件检查点的 endSeq 一一对应。
   let logTurnEnds = [];

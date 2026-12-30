@@ -1549,5 +1549,156 @@ defineCase("导出/导入: 模块关闭时 400；方法不对 405；无 peer 503
   assert.equal(noPeer.status, 503);
 });
 
+defineCase("分叉映射: lineageRecord 幂等/校验/环拒绝/并发不丢边 + lineageTree 连通块与存活信息", async (env) => {
+  const ws = await env.ws();
+  await mkdir(join(env.home, "storages", "dsh-ngplus"), { recursive: true });
+  const session = mkSession({ id: "p1", cwd: ws });
+  const persistence = mkPersistence([{ header: { id: "child-1", cwd: ws, parentSession: null }, events: [] }]);
+  const { mock } = await env.start({ sessions: [session], sessionPersistence: persistence });
+  const lineagePath = join(env.home, "storages", "dsh-ngplus", "lineage.json");
+
+  const rec = await mock.api("lineageRecord", { childSessionId: "child-1", parentSessionId: "p1", atSeq: 5, summary: "  第一轮\n\n问题  " });
+  assert.equal(rec.status, 200, await dumpApi("lineageRecord", rec));
+  assert.equal(rec.json.value.edge.child, "child-1");
+  assert.equal(rec.json.value.edge.parent, "p1");
+  assert.equal(rec.json.value.edge.atSeq, 5);
+  assert.equal(rec.json.value.edge.summary, "第一轮 问题", "摘要应折叠空白");
+  assert.equal(rec.json.value.edges, 1);
+  assert.equal(rec.json.value.replaced, false);
+  const disk = await readJsonFile(lineagePath);
+  assert.equal(disk.schema, 1);
+  assert.equal(disk.edges.length, 1);
+  const createdAt = rec.json.value.edge.createdAt;
+
+  // 幂等覆盖：同 child 再记一次 → 边数不变，atSeq 更新，createdAt 保留，摘要截断到 80
+  const longText = "长".repeat(200);
+  const rec2 = await mock.api("lineageRecord", { childSessionId: "child-1", parentSessionId: "p1", atSeq: 7, summary: longText });
+  assert.equal(rec2.status, 200, await dumpApi("lineageRecord#2", rec2));
+  assert.equal(rec2.json.value.replaced, true);
+  assert.equal(rec2.json.value.edges, 1);
+  assert.equal(rec2.json.value.edge.atSeq, 7);
+  assert.equal(rec2.json.value.edge.createdAt, createdAt);
+  assert.ok(rec2.json.value.edge.summary.length <= 80, `摘要长度=${rec2.json.value.edge.summary.length}`);
+
+  // lineageTree：从子会话看，连通块含父 + 子，root 是父
+  const tree = await mock.api("lineageTree", { sessionId: "child-1" });
+  assert.equal(tree.status, 200, await dumpApi("lineageTree", tree));
+  const t = tree.json.value;
+  assert.equal(t.root, "p1");
+  assert.equal(t.nodes.length, 2);
+  const nodeP = t.nodes.find((n) => n.id === "p1");
+  const nodeC = t.nodes.find((n) => n.id === "child-1");
+  assert.equal(nodeP.parentId, null);
+  assert.equal(nodeP.exists, true, "live 会话应识别为存在");
+  assert.equal(nodeP.cwd, ws);
+  assert.equal(nodeC.parentId, "p1");
+  assert.equal(nodeC.atSeq, 7);
+  assert.equal(nodeC.exists, true, "持久化里有头的冷会话也应为 exists=true");
+  assert.equal(nodeC.cwd, ws);
+  assert.equal(nodeC.isCurrent, true);
+  assert.equal(nodeP.isCurrent, false);
+  assert.equal(t.edges, 1);
+
+  // 从父会话看，拿到同一个连通块
+  const treeP = await mock.api("lineageTree", { sessionId: "p1" });
+  assert.equal(treeP.json.value.nodes.length, 2);
+  assert.equal(treeP.json.value.root, "p1");
+
+  // 无关会话：只有自己一个节点
+  const lone = await mock.api("lineageTree", { sessionId: "nobody-here" });
+  assert.equal(lone.status, 200);
+  assert.equal(lone.json.value.nodes.length, 1);
+  assert.equal(lone.json.value.nodes[0].exists, false, "查不到头的会话 exists=false");
+  assert.equal(lone.json.value.edges, 0);
+
+  // 校验：缺字段 / 非法 ID / 自己当父 / 负 atSeq / 小数 atSeq → 400
+  for (const [label, payload] of [
+    ["缺 child", { parentSessionId: "p1" }],
+    ["缺 parent", { childSessionId: "child-1" }],
+    ["路径字符 ID", { childSessionId: "a/b", parentSessionId: "p1" }],
+    ["点 ID", { childSessionId: "..", parentSessionId: "p1" }],
+    ["自己当父", { childSessionId: "p1", parentSessionId: "p1" }],
+    ["负 atSeq", { childSessionId: "c9", parentSessionId: "p1", atSeq: -1 }],
+    ["小数 atSeq", { childSessionId: "c9", parentSessionId: "p1", atSeq: 1.5 }],
+  ]) {
+    const bad = await mock.api("lineageRecord", payload);
+    assert.equal(bad.status, 400, `${label} 应 400，实际 HTTP ${bad.status}`);
+  }
+  // 环拒绝：已有 child-1 → p1，再记 p1 → child-1 必须 400
+  const cyc = await mock.api("lineageRecord", { childSessionId: "p1", parentSessionId: "child-1" });
+  assert.equal(cyc.status, 400, `成环应 400：${cyc.body.slice(0, 120)}`);
+  assert.match(cyc.json.error.message, /环/);
+  assert.equal((await readJsonFile(lineagePath)).edges.length, 1, "被拒绝的请求不能改盘");
+
+  // 并发 10 条：串行链保证不丢边
+  const results = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+    mock.api("lineageRecord", { childSessionId: `k${i}`, parentSessionId: "p1", atSeq: i, summary: `并发 ${i}` })));
+  for (const r of results) assert.equal(r.status, 200, `并发写失败：${r.body.slice(0, 120)}`);
+  const after = await readJsonFile(lineagePath);
+  assert.equal(after.edges.length, 11, `并发后边数=${after.edges.length}（应为 11）`);
+  const tree2 = await mock.api("lineageTree", { sessionId: "child-1" });
+  assert.equal(tree2.json.value.nodes.length, 12, "连通块应包含父 + 子 + 10 个并发子节点");
+});
+
+defineCase("分叉映射: 上限剪枝 maxLineageEdges=3 时最旧的边被剪掉", async (env) => {
+  await env.writeConfig({ maxLineageEdges: 3 });
+  const { mock } = await env.start();
+  for (let i = 0; i < 5; i += 1) {
+    const r = await mock.api("lineageRecord", { childSessionId: `c${i}`, parentSessionId: "root", atSeq: i });
+    assert.equal(r.status, 200, `记录 c${i} 失败：${r.body.slice(0, 120)}`);
+    if (i >= 3) assert.equal(r.json.value.pruned, 1, `第 ${i + 1} 条应剪掉 1 条旧边`);
+  }
+  const disk = await readJsonFile(join(env.home, "storages", "dsh-ngplus", "lineage.json"));
+  assert.deepEqual(disk.edges.map((e) => e.child), ["c2", "c3", "c4"], "保留最新的 3 条");
+});
+
+defineCase("分叉映射: 坏/缺失 lineage.json 容错；导出导入对已有 lineage 按 child 合并", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ archive: true });
+  const dir = join(env.home, "storages", "dsh-ngplus");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "lineage.json"), "{ 这不是 JSON");
+  const { mock } = await env.start();
+
+  const tree = await mock.api("lineageTree", { sessionId: "s1" });
+  assert.equal(tree.status, 200, `坏文件不应 500：${tree.body.slice(0, 120)}`);
+  assert.equal(tree.json.value.nodes.length, 1);
+  const rec = await mock.api("lineageRecord", { childSessionId: "s1", parentSessionId: "s0", atSeq: null, summary: "重写" });
+  assert.equal(rec.status, 200, `坏文件后可重写：${rec.body.slice(0, 120)}`);
+  assert.equal((await readJsonFile(join(dir, "lineage.json"))).edges.length, 1);
+
+  // 导出包应该带上 lineage.json
+  const zipMod = await import(pathToFileURL(join(REPO, "lib", "zip.js")).href);
+  const exported = await mock.transfer("GET", "export");
+  assert.equal(exported.status, 200);
+  const zip = exported.buffer;
+  assert.equal(zipMod.readZip(zip).has("lineage.json"), true, "导出包应包含 lineage.json");
+
+  // 新 home 预置一条旧边：导入后应合并（两边都在），再次导入不新增
+  const freshRoot = await mkdtemp(join(tmpdir(), "dsh-ngplus-unit-lineage-"));
+  const freshHome = join(freshRoot, "dsh-home");
+  await mkdir(join(freshHome, "storages", "dsh-ngplus"), { recursive: true });
+  await writeFile(join(freshHome, "storages", "dsh-ngplus", "lineage.json"), JSON.stringify({
+    schema: 1,
+    edges: [{ child: "old-child", parent: "old-parent", atSeq: 1, summary: "旧边", createdAt: 1 }],
+  }));
+  process.env.DSH_HOME = freshHome;
+  const { mock: fresh } = await env.start();
+
+  const preview = await fresh.transfer("POST", "import?dryRun=1", zip);
+  assert.equal(preview.status, 200, `预览失败：${preview.body.slice(0, 160)}`);
+  assert.equal(preview.json.value.lineageNewEdges, 1, `应报告合并 1 条新边：${JSON.stringify(preview.json.value)}`);
+  const applied = await fresh.transfer("POST", "import?dryRun=0", zip);
+  assert.equal(applied.status, 200, `导入失败：${applied.body.slice(0, 160)}`);
+  const merged = await readJsonFile(join(freshHome, "storages", "dsh-ngplus", "lineage.json"));
+  assert.deepEqual(merged.edges.map((e) => e.child).sort(), ["old-child", "s1"], "旧边保留 + 新边并入");
+  const again = await fresh.transfer("POST", "import?dryRun=0", zip);
+  assert.equal(again.json.value.lineageNewEdges, 0);
+  assert.equal(again.json.value.imported, 0);
+  const mergedAgain = await readJsonFile(join(freshHome, "storages", "dsh-ngplus", "lineage.json"));
+  assert.equal(mergedAgain.edges.length, 2, "再次导入不应重复加边");
+  await rm(freshRoot, { recursive: true, force: true });
+});
+
 // ---------------------------------------------------------------------------
 process.exitCode = await main();
