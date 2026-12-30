@@ -32,9 +32,10 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const zipMod = await import(pathToFileURL(path.join(REPO, "lib", "zip.js")).href);
 const ARGS = process.argv.slice(2);
 const FAIL_ON_SKIP = ARGS.includes("--fail-on-skip");
 const KEEP = ARGS.includes("--keep");
@@ -729,6 +730,73 @@ async function main() {
     dBad.status === 400 && dBad.json?.ok === false && !fs.existsSync(path.join(storageD, "archives")),
     `HTTP ${dBad.status} body=${dBad.buffer.toString("utf8").slice(0, 200)}`,
   );
+
+  // 未登录（不带 cookie）访问 transfer：鉴权 fail-closed，不返回 200 / 500
+  const dUnauthGet = await transferFetch(D.base, "", "GET", "export");
+  check(
+    "D10 未登录 GET /transfer/export 被鉴权拒绝（401/403）",
+    [401, 403].includes(dUnauthGet.status),
+    `HTTP ${dUnauthGet.status} body=${dUnauthGet.buffer.toString("utf8").slice(0, 160)}`,
+  );
+  const dUnauthPost = await transferFetch(D.base, "", "POST", "import?dryRun=1", Buffer.from("x"));
+  check(
+    "D11 未登录 POST /transfer/import 被鉴权拒绝（401/403）",
+    [401, 403].includes(dUnauthPost.status),
+    `HTTP ${dUnauthPost.status} body=${dUnauthPost.buffer.toString("utf8").slice(0, 160)}`,
+  );
+
+  // 垃圾 Body：非 ZIP 直接 400，不落盘
+  const dGarbage = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=0", Buffer.from("not a zip at all"));
+  check(
+    "D12 非 ZIP 垃圾包 400 拒绝且不落盘",
+    dGarbage.status === 400 && !fs.existsSync(path.join(storageD, "archives")),
+    `HTTP ${dGarbage.status} body=${dGarbage.buffer.toString("utf8").slice(0, 200)}`,
+  );
+
+  // 清单 kind 被改成别的包：整包 400，不提取
+  {
+    const map = zipMod.readZip(dExport.buffer);
+    const manifest = JSON.parse(map.get("ngplus-export.json").data.toString("utf8"));
+    const badManifest = JSON.parse(JSON.stringify(manifest));
+    badManifest.kind = "ngplus-backup";
+    const badEntries = [...map].filter(([n]) => n !== "ngplus-export.json").map(([n, it]) => ({ name: n, data: it.data }));
+    badEntries.push({ name: "ngplus-export.json", data: Buffer.from(JSON.stringify(badManifest)) });
+    const dKindZip = zipMod.buildZip(badEntries);
+    const dKind = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=0", dKindZip);
+    check(
+      "D13 清单 kind 不认识 → 400 拒绝且不落盘",
+      dKind.status === 400 && !fs.existsSync(path.join(storageD, "archives")),
+      `HTTP ${dKind.status} body=${dKind.buffer.toString("utf8").slice(0, 200)}`,
+    );
+  }
+
+  // 含字符设备条目（external attr 高字 0o020000）的包：400，不提取
+  {
+    const name = "dev.txt";
+    const data = Buffer.from("x");
+    const crc = zipMod.crc32(data);
+    const nb = Buffer.from(name, "utf8");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 20);
+    local.writeUInt16LE(nb.length, 26);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(0x0800, 8); cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24);
+    cd.writeUInt16LE(nb.length, 28);
+    cd.writeUInt32LE((0o020000 << 16) >>> 0, 38);
+    const cdOff = local.length + nb.length + data.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cd.length + nb.length, 12); eocd.writeUInt32LE(cdOff, 16);
+    const dDevZip = Buffer.concat([local, nb, data, cd, nb, eocd]);
+    const dDev = await transferFetch(D.base, D.cookie, "POST", "import?dryRun=0", dDevZip);
+    check(
+      "D14 含字符设备条目的包 400 拒绝且不提取",
+      dDev.status === 400 && !fs.existsSync(path.join(storageD, "archives")),
+      `HTTP ${dDev.status} body=${dDev.buffer.toString("utf8").slice(0, 200)}`,
+    );
+  }
 
   await stopBoot();
 

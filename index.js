@@ -107,7 +107,8 @@ function isSameOrInside(target, root) {
 
 /** Reject values that would escape (or collapse) a single storage path segment. */
 function isSafeStorageSegment(value) {
-  return typeof value === "string" && value !== "" && value !== "." && value !== ".." && !/[/\\\0]/.test(value);
+  return typeof value === "string" && value !== "" && value !== "." && value !== ".."
+    && !/[/\\\0]/.test(value) && !/^[A-Za-z]:/.test(value);
 }
 
 async function pathExists(path) {
@@ -121,7 +122,7 @@ async function hashFile(path) {
 }
 
 async function writeAtomic(targetPath, data) {
-  const tmpPath = `${targetPath}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  const tmpPath = `${targetPath}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   await mkdir(dirname(targetPath), { recursive: true });
   try {
     await writeFile(tmpPath, data);
@@ -130,6 +131,19 @@ async function writeAtomic(targetPath, data) {
     // 写盘失败不留半截临时文件，避免 .tmp 残留在检查点 / 存档目录里累积。
     try { await rm(tmpPath, { force: true }); } catch {}
     throw error;
+  }
+}
+
+/** 启动时清理上次进程崩溃 / 被 kill 残留在存储目录里的 *.tmp 半截临时文件。 */
+async function sweepStaleTmp(root) {
+  let entries;
+  try { entries = await readdir(root, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    const abs = join(root, entry.name);
+    if (entry.isDirectory()) { await sweepStaleTmp(abs); continue; }
+    if (entry.isFile() && entry.name.endsWith(".tmp")) {
+      try { await rm(abs, { force: true }); } catch {}
+    }
   }
 }
 
@@ -499,7 +513,7 @@ function archiveIdIsValid(id) {
 /** Portable relative path only (no absolute paths, no traversal, no backslashes). */
 function isSafeArchiveEntryPath(rel) {
   if (typeof rel !== "string" || rel === "" || rel.startsWith("/") || rel.includes("\\") || rel.includes("\0")) return false;
-  return rel.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+  return rel.split("/").every((part) => part !== "" && part !== "." && part !== ".." && !/^[A-Za-z]:/.test(part));
 }
 
 function makeArchiveId(now = new Date()) {
@@ -790,7 +804,12 @@ async function deleteArchive(id) {
 const EXPORT_SCHEMA = 1;
 const EXPORT_KIND = "ngplus-export";
 const EXPORT_MANIFEST = "ngplus-export.json";
-const MAX_TRANSFER_BYTES = 256 * 1024 * 1024;
+// 导入请求体上限。NGPLUS_TRANSFER_CAP 仅为离线测试钩子（缩小上限便于单测 413 路径），
+// 正常安装不设置；对外语义不变。
+const MAX_TRANSFER_BYTES = (() => {
+  const override = Number(process.env.NGPLUS_TRANSFER_CAP);
+  return Number.isFinite(override) && override > 0 ? Math.floor(override) : 256 * 1024 * 1024;
+})();
 const EXPORT_ROOT_FILES = ["config.json", "lineage.json"];
 const EXPORT_RESERVED = new Set(["archives", "exports"]);
 
@@ -809,7 +828,12 @@ async function collectStorageFiles() {
   const files = [];
   let total = 0;
   const addFile = async (abs, rel) => {
-    const info = await stat(abs);
+    let info;
+    try { info = await stat(abs); } catch (error) {
+      // 并发删除 / 改名：文件在扫描间隙消失，跳过而不是把导出打成 500。
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return;
+      throw error;
+    }
     if (!info.isFile()) return;
     if (info.size > MAX_TRANSFER_BYTES) throw new BadRequestError(`单文件过大，无法写入导出包：${rel}`);
     if (total + info.size > MAX_TRANSFER_BYTES) {
@@ -838,7 +862,7 @@ async function collectStorageFiles() {
   try { top = await readdir(root, { withFileTypes: true }); } catch { top = []; }
   for (const entry of top) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-    if (entry.name === "archives" || entry.name.startsWith(".") || !isSafeStorageSegment(entry.name)) continue;
+    if (EXPORT_RESERVED.has(entry.name) || entry.name.startsWith(".") || !isSafeStorageSegment(entry.name)) continue;
     await walk(join(root, entry.name), entry.name);
   }
   return files;
@@ -849,7 +873,11 @@ async function buildExportZip() {
   const entries = [];
   const manifestEntries = [];
   for (const file of files) {
-    const data = await readFile(file.abs);
+    let data;
+    try { data = await readFile(file.abs); } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") continue; // 扫描间隙被删/改名，跳过
+      throw error;
+    }
     if (!exportEntryAllowed(file.rel)) continue;
     entries.push({ name: file.rel, data, mtimeMs: file.mtimeMs });
     manifestEntries.push({ path: file.rel, size: data.length, sha256: createHash("sha256").update(data).digest("hex") });
@@ -976,12 +1004,22 @@ async function mergeLineageData(existingAbs, incomingBuf) {
 }
 
 async function readRawBody(req, limit) {
+  // 先看 Content-Length：声明超限直接拒，不把Body读进内存。
+  const declared = Number(req.headers?.["content-length"]);
+  if (Number.isFinite(declared) && declared > limit) {
+    try { req.destroy?.(); } catch {}
+    throw new PayloadTooLargeError(`请求体超过上限（${Math.floor(limit / 1048576)} MiB）`);
+  }
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = Buffer.from(chunk);
     total += buf.length;
-    if (total > limit) throw new PayloadTooLargeError(`请求体超过上限（${Math.floor(limit / 1048576)} MiB）`);
+    if (total > limit) {
+      // 超限即停止读取并销毁连接，避免把超限 Body 继续读入内存。
+      try { req.destroy?.(); } catch {}
+      throw new PayloadTooLargeError(`请求体超过上限（${Math.floor(limit / 1048576)} MiB）`);
+    }
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
@@ -1079,6 +1117,15 @@ function dshHome() {
 }
 function storageRoot() { return join(dshHome(), "storages", "dsh-ngplus"); }
 
+/** 配置数值白名单：finite 非负；positive 时还要求正整数。NaN / Infinity / 负数 / 字符串回退默认。 */
+function pickConfigNumber(parsed, key, positive = false) {
+  const v = parsed[key];
+  const ok = positive
+    ? typeof v === "number" && Number.isInteger(v) && v > 0
+    : typeof v === "number" && Number.isFinite(v) && v >= 0;
+  return ok ? { [key]: v } : {};
+}
+
 async function loadConfig() {
   try {
     const raw = await readFile(join(storageRoot(), "config.json"), "utf8");
@@ -1087,18 +1134,18 @@ async function loadConfig() {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
       ...(Array.isArray(parsed.ignoreNames) ? { ignoreNames: parsed.ignoreNames.filter((value) => typeof value === "string") } : {}),
       ...(Array.isArray(parsed.ignorePatterns) ? { ignorePatterns: parsed.ignorePatterns.filter((value) => typeof value === "string") } : {}),
-      ...(typeof parsed.trackSizeCap === "number" ? { trackSizeCap: parsed.trackSizeCap } : {}),
-      ...(typeof parsed.blobSizeCap === "number" ? { blobSizeCap: parsed.blobSizeCap } : {}),
-      ...(typeof parsed.maxFiles === "number" ? { maxFiles: parsed.maxFiles } : {}),
-      ...(typeof parsed.maxTotalBlobBytes === "number" ? { maxTotalBlobBytes: parsed.maxTotalBlobBytes } : {}),
+      ...pickConfigNumber(parsed, "trackSizeCap"),
+      ...pickConfigNumber(parsed, "blobSizeCap"),
+      ...pickConfigNumber(parsed, "maxFiles"),
+      ...pickConfigNumber(parsed, "maxTotalBlobBytes"),
       ...(typeof parsed.enableGitignore === "boolean" ? { enableGitignore: parsed.enableGitignore } : {}),
       ...(typeof parsed.gitAutoCommit === "boolean" ? { gitAutoCommit: parsed.gitAutoCommit } : {}),
       ...(typeof parsed.gitCommitPrefix === "string" ? { gitCommitPrefix: parsed.gitCommitPrefix } : {}),
       ...(typeof parsed.archive === "boolean" ? { archive: parsed.archive } : {}),
-      ...(typeof parsed.maxArchives === "number" ? { maxArchives: parsed.maxArchives } : {}),
-      ...(typeof parsed.maxLineageEdges === "number" ? { maxLineageEdges: parsed.maxLineageEdges } : {}),
-      ...(typeof parsed.maxCheckpointSessions === "number" ? { maxCheckpointSessions: parsed.maxCheckpointSessions } : {}),
-      ...(typeof parsed.maxCheckpointBytes === "number" ? { maxCheckpointBytes: parsed.maxCheckpointBytes } : {})
+      ...pickConfigNumber(parsed, "maxArchives", true),
+      ...pickConfigNumber(parsed, "maxLineageEdges", true),
+      ...pickConfigNumber(parsed, "maxCheckpointSessions", true),
+      ...pickConfigNumber(parsed, "maxCheckpointBytes")
     };
   } catch { return { enabled: true }; }
 }
@@ -1171,6 +1218,8 @@ function apply(ctx) {
   const stores = new Map();
   const chains = new Map();
   let configPromise = null;
+  // 清理上次崩溃残留的 *.tmp（异步，不阻塞事件注册）。
+  void sweepStaleTmp(storageRoot());
   const config = () => { configPromise ??= loadConfig(); return configPromise; };
   // 同装检测在 apply 时异步做完；在结果出来之前按「未同装」处理。
   const coinstallReady = coinstallInfo().catch(() => ({ rewind: false }));
@@ -1690,7 +1739,8 @@ function apply(ctx) {
           if (req.method !== "GET") { sendJson(res, 405, { ok: false, error: { code: "method-error", message: "method not allowed" } }); return; }
           const cfg = await config();
           if (cfg.archive === false) throw new BadRequestError("存档模块已关闭（可在二周目设置里打开）");
-          const { buffer } = await buildExportZip();
+          // 导出同样串行化：并发导出会各自在内存里整包构 ZIP，避免内存峰值叠加。
+          const { buffer } = await runTransfer(() => buildExportZip());
           const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
           res.statusCode = 200;
           res.setHeader("content-type", "application/zip");

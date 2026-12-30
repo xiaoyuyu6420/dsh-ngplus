@@ -87,12 +87,13 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2 |
 |---|---|---|
-| host 单测 | 29/29 | 29/29 |
+| ZIP 对抗单测 | 27/27 | 27/27 |
+| host 单测 | 40/40 | 40/40 |
 | client 静态守卫 | PASS | PASS |
 | 运行时契约 | 19/19 | 19/19 |
 | host e2e（隔离 profile 真装真启） | 20/20 | 20/20 |
 | 真实轮次 e2e（假模型跑两轮） | 22/22 | 22/22 |
-| 存档 e2e（备份/校验/增改/演练/找回/删除） | 36/36 | 36/36 |
+| 存档 e2e（备份/校验/增改/演练/找回/删除/导出导入对抗） | 53/53 | 53/53 |
 
 跑法见 [docs/RELEASE.md](docs/RELEASE.md)。
 

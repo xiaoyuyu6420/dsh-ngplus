@@ -144,6 +144,7 @@ window.__ModuleLoader__.load({
       arcImportCancel: "取消",
       arcImportDone: "导入完成：写入 {written} 个文件，跳过 {skipped} 个已存在的文件",
       arcImportFailed: "导入失败：{message}",
+      arcTransferTimeout: "请求超时，请重试",
       arcTransferHint: "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。",
       lineageOpen: "二周目图谱",
       lineageTitle: "二周目图谱",
@@ -281,6 +282,7 @@ window.__ModuleLoader__.load({
       arcImportCancel: "Cancel",
       arcImportDone: "Import finished: {written} files written, {skipped} existing files skipped",
       arcImportFailed: "Import failed: {message}",
+      arcTransferTimeout: "Request timed out, please retry",
       arcTransferHint: "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files.",
       lineageOpen: "NG+ graph",
       lineageTitle: "NG+ graph",
@@ -1361,13 +1363,16 @@ window.__ModuleLoader__.load({
         if (r.ok) await refresh();
       };
 
+      const TRANSFER_TIMEOUT_MS = 90_000;
       const onExport = async () => {
         if (busy !== "" || !enabled) return;
         setBusy("export");
         setNote(null);
         setImportPreview(null);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TRANSFER_TIMEOUT_MS);
         try {
-          const res = await fetch("/dsh-ngplus/transfer/export", { method: "GET" });
+          const res = await fetch("/dsh-ngplus/transfer/export", { method: "GET", signal: controller.signal });
           if (!res.ok) {
             let msg = `HTTP ${res.status}`;
             try { const j = await res.json(); if (j?.error?.message) msg = j.error.message; } catch {}
@@ -1388,8 +1393,11 @@ window.__ModuleLoader__.load({
           setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 60000);
           if (mountedRef.current) setNote({ tone: "info", text: T("arcExportDone") });
         } catch (error) {
-          if (mountedRef.current) setNote({ tone: "error", text: T("arcExportFailed", { message: error instanceof Error ? error.message : String(error) }) });
+          const aborted = error instanceof Error && error.name === "AbortError";
+          const message = aborted ? T("arcTransferTimeout") : (error instanceof Error ? error.message : String(error));
+          if (mountedRef.current) setNote({ tone: "error", text: T("arcExportFailed", { message }) });
         } finally {
+          clearTimeout(timer);
           if (mountedRef.current) setBusy("");
         }
       };
@@ -1400,11 +1408,12 @@ window.__ModuleLoader__.load({
         const input = fileRef.current;
         if (input) { input.value = ""; input.click(); }
       };
-      const postImport = async (buf, dryRun) => {
+      const postImport = async (buf, dryRun, signal) => {
         const res = await fetch(`/dsh-ngplus/transfer/import?dryRun=${dryRun ? 1 : 0}`, {
           method: "POST",
           headers: { "content-type": "application/zip" },
-          body: buf
+          body: buf,
+          signal
         });
         let body = null;
         try { body = await res.json(); } catch {}
@@ -1412,17 +1421,24 @@ window.__ModuleLoader__.load({
         return body.value ?? {};
       };
       const onFileChosen = async (e) => {
+        const input = fileRef.current;
         const file = e?.target?.files?.[0];
         if (!file || busy !== "") return;
         setBusy("import-preview");
         setNote(null);
         setImportPreview(null);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TRANSFER_TIMEOUT_MS);
         try {
-          const summary = await postImport(await file.arrayBuffer(), true);
+          const summary = await postImport(await file.arrayBuffer(), true, controller.signal);
           if (mountedRef.current) setImportPreview({ file, summary });
         } catch (error) {
-          if (mountedRef.current) setNote({ tone: "error", text: T("arcImportFailed", { message: error instanceof Error ? error.message : String(error) }) });
+          const aborted = error instanceof Error && error.name === "AbortError";
+          const message = aborted ? T("arcTransferTimeout") : (error instanceof Error ? error.message : String(error));
+          if (mountedRef.current) setNote({ tone: "error", text: T("arcImportFailed", { message }) });
         } finally {
+          clearTimeout(timer);
+          if (input) input.value = ""; // 重置后再选同一文件也能触发 onChange
           if (mountedRef.current) setBusy("");
         }
       };
@@ -1432,13 +1448,18 @@ window.__ModuleLoader__.load({
         setImportPreview(null);
         setBusy("import");
         setNote(null);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TRANSFER_TIMEOUT_MS);
         try {
-          const value = await postImport(await pending.file.arrayBuffer(), false);
+          const value = await postImport(await pending.file.arrayBuffer(), false, controller.signal);
           if (mountedRef.current) setNote({ tone: "info", text: T("arcImportDone", { written: value.imported ?? value.willWrite ?? 0, skipped: value.skipped ?? 0 }) });
           await refresh();
         } catch (error) {
-          if (mountedRef.current) setNote({ tone: "error", text: T("arcImportFailed", { message: error instanceof Error ? error.message : String(error) }) });
+          const aborted = error instanceof Error && error.name === "AbortError";
+          const message = aborted ? T("arcTransferTimeout") : (error instanceof Error ? error.message : String(error));
+          if (mountedRef.current) setNote({ tone: "error", text: T("arcImportFailed", { message }) });
         } finally {
+          clearTimeout(timer);
           if (mountedRef.current) setBusy("");
         }
       };

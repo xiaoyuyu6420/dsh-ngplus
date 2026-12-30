@@ -19,7 +19,8 @@
 
 ```sh
 node --check index.js && node --check client.js
-node scripts/test-host.mjs --strict          # 29 条 host 单测
+node scripts/test-zip.mjs --strict           # 27 条 ZIP 对抗单测
+node scripts/test-host.mjs --strict          # 40 条 host 单测
 node scripts/check-client-static.mjs --strict # client 静态守卫
 ```
 
@@ -36,7 +37,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-turn.mjs
 DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 ```
 
-0.2.1 在两个宿主上重跑：host 单测 29/29、契约 19/19、host e2e 20/20、真实轮次 e2e 22/22、存档 e2e 36/36（0.3.0-rc.5 与 0.4.0-rc.2），详见 `docs/e2e-archive.md`。
+0.2.1 在两个宿主上重跑：ZIP 单测 27/27、host 单测 40/40、契约 19/19、host e2e 20/20、真实轮次 e2e 22/22、存档 e2e 53/53（0.3.0-rc.5 与 0.4.0-rc.2），详见 `docs/e2e-archive.md` 与 `docs/HARDENING-0.2.1-m1.md`。
 引擎的宿主契约复核历史见 compat-rc5 / compat-022 / compat-030 / compat-040 四份文档。
 
 ## 3. npm 发布前置

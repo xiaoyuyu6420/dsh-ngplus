@@ -65,12 +65,13 @@
   },
   "scripts": {
     "test": "node scripts/test-host.mjs --strict",
+    "test:zip": "node scripts/test-zip.mjs --strict",
     "test:client": "node scripts/check-client-static.mjs --strict",
     "test:contract": "node scripts/check-runtime-contract.mjs",
     "test:e2e": "node scripts/e2e-host.mjs",
     "test:e2e:turn": "node scripts/e2e-turn.mjs",
     "test:e2e:archive": "node scripts/e2e-archive.mjs",
-    "verify": "node scripts/test-host.mjs --strict && node scripts/check-client-static.mjs --strict && node scripts/check-runtime-contract.mjs && node scripts/e2e-host.mjs && node scripts/e2e-turn.mjs && node scripts/e2e-archive.mjs"
+    "verify": "node scripts/test-zip.mjs --strict && node scripts/test-host.mjs --strict && node scripts/check-client-static.mjs --strict && node scripts/check-runtime-contract.mjs && node scripts/e2e-host.mjs && node scripts/e2e-turn.mjs && node scripts/e2e-archive.mjs"
   },
   "dsh": {
     "bundle": {

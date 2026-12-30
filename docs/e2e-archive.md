@@ -3,7 +3,7 @@
 - 脚本：`scripts/e2e-archive.mjs`（零依赖，`node scripts/e2e-archive.mjs`）
 - 日期：2026-12-30，对应插件版本 0.2.0
 - 目的：把 0.2.0 新增的存档模块在真实宿主上闭环跑一遍——此前这些行为只有 mock 层（`test-host.mjs`）证据，真机上没有端到端覆盖。
-- 结论：**两端各 48/48 通过**（0.3.0-rc.5 与 0.4.0-rc.2；0.2.1 时为 36 项 A/B/C 段，0.3.0 M1 增补 D 段 9 项导出/导入 + D 段启动日志 2 项 = 48），单次运行约 10s，隔离 home 结束即删。
+- 结论：**两端各 53/53 通过**（0.3.0-rc.5 与 0.4.0-rc.2；0.2.1 时为 36 项 A/B/C 段，0.3.0 M1 增补 D 段 9 项导出/导入 + D 段启动日志 2 项 = 48；加固轮再补 D10–D14 五项鉴权 / 坏包对抗 = 53），单次运行约 10s，隔离 home 结束即删。
 
 ## 1. 运行方式
 
@@ -16,7 +16,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh \
 ```
 
 - 选项：`--fail-on-skip`（SKIP 计失败）、`--keep`（保留隔离 home / boot.log）、`--port <n>`（首段端口）。
-- 退出码：`0` = 48 项全绿（或环境性 SKIP）；`1` = 真实断言失败 / 致命错误。
+- 退出码：`0` = 53 项全绿（或环境性 SKIP）；`1` = 真实断言失败 / 致命错误。
 - 隔离性：`mkdtemp` 出独立 `DSH_HOME/HOME`，端口随机；不碰真实 `~/.dsh`、不装 desktop profile、不重启用户正在用的 DSH；全程无真实凭据（未读取 `.credentials.yaml`）。
 - 三段（A/B/C）各起一次独立 boot：config 在进程生命周期内缓存，开关与保留份数必须在新进程里复验，所以不复用同一个 web 进程。
 
@@ -86,12 +86,13 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh \
 |---|---|---|
 | 宿主 CLI | `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` | `/tmp/dsh040-install/node_modules/.bin/dsh` |
 | `node --check index.js && node --check client.js` | OK | OK |
-| `test-host.mjs --strict`（mock 单测，离线） | 26/26 | 26/26 |
+| `test-zip.mjs --strict`（ZIP 对抗单测，离线） | 27/27 | 27/27 |
+| `test-host.mjs --strict`（mock 单测，离线） | 40/40 | 40/40 |
 | `check-client-static.mjs --strict`（离线） | PASS（FAIL=0 WARN=0） | PASS（FAIL=0 WARN=0） |
 | `check-runtime-contract.mjs`（默认 asar / `--checkout`） | 19/19 | 19/19 |
 | `e2e-host.mjs`（boot / bundle / 鉴权） | 20/20 | 20/20 |
 | `e2e-turn.mjs`（真实两轮 → 检查点 → restore） | 22/22 | 22/22 |
-| **`e2e-archive.mjs`（本文，存档闭环 / 开关 / 保留份数 / 同装 / ZIP 导出导入）** | **48/48** | **48/48** |
+| **`e2e-archive.mjs`（本文，存档闭环 / 开关 / 保留份数 / 同装 / ZIP 导出导入对抗）** | **53/53** | **53/53** |
 
 e2e-archive 单次运行约 8s（host1 `real 8.2s`），未超 90s 预算；临时 home / pack 目录结束即删，无残留。
 
@@ -134,3 +135,8 @@ A 段篡改检测、开关拦截、保留份数剪枝、单会话找回拒覆盖
 | D7 | 导入后 `archiveList` 恢复出原存档 | `archiveList` |
 | D8 | 导入后的存档 `archiveVerify` 逐文件通过 | `archiveVerify` |
 | D9 | 截断 ZIP 返回 400 且不落盘 | `readZip` → `BadRequestError` |
+| D10 | 未登录（不带 cookie）GET export 被鉴权拒绝（401/403） | 宿主 webServer `auth: "required"` |
+| D11 | 未登录（不带 cookie）POST import 被鉴权拒绝（401/403） | 同上 |
+| D12 | 非 ZIP 垃圾 Body 400 拒绝且不落盘 | `readZip` → `BadRequestError` |
+| D13 | 清单 `kind` 不认识 → 400 拒绝且不落盘 | `importExportZip` 清单校验 |
+| D14 | 含字符设备条目（external attr 高字 `0o020000`）的包 400 拒绝且不提取 | `readZip` 条目类型校验 |

@@ -109,6 +109,7 @@
   "arcImportCancel": "Cancel",
   "arcImportDone": "Import finished: {written} files written, {skipped} existing files skipped",
   "arcImportFailed": "Import failed: {message}",
+  "arcTransferTimeout": "Request timed out, please retry",
   "arcTransferHint": "The export contains only NG+'s own data (archives, checkpoints, branch map, config), never host session logs. Importing never overwrites existing files.",
   "lineageOpen": "NG+ graph",
   "lineageTitle": "NG+ graph",
@@ -137,5 +138,4 @@
   "diffTooLarge": "file too large for a line diff",
   "diffUnavailable": "could not read content for a diff",
   "diffTruncated": "diff truncated",
-  "diffClickHint": "Click to see the line diff"
-}
+  "diffClickHint": "Click to see the line diff"}
