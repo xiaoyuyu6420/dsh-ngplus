@@ -9,7 +9,7 @@
 - 修复 **5 个 P1 加固项**：ZIP 本地头与中央目录不一致未校验、数据描述符 flag 未拒、设备 / FIFO / socket 条目放行、ZIP64 扩展字段未识别、导出未串行化导致并发内存峰值叠加。
 - 修复 **8 个 P2/P3 健壮性项**：导出竞态 ENOENT 打 500、请求体超限未预看 Content-Length / 超限继续读流、崩溃残留 `.tmp` 无启动清理、盘符段穿越、配置数值不校验、原子写临时名随机段偏弱、目录条目名漏过安全校验、预留目录被遍历计入体积预算；客户端导出 / 导入 fetch 补 90s 超时与 AbortController。
 - 新增 **27 条 ZIP 对抗单测**（`scripts/test-zip.mjs`）、**8 条 host 回归单测**（`scripts/test-host.mjs`）、**5 条真机对抗 e2e**（`scripts/e2e-archive.mjs` D10–D14）。
-- 两端（0.3.0-rc.5、0.4.0-rc.2）全门禁复验通过：ZIP 27/27、host 40/40、client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 22/22、e2e-archive 53/53。
+- 两端（0.3.0-rc.5、0.4.0-rc.2）全门禁复验通过：ZIP 27/27、host 40/40、client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-turn 22/22、e2e-archive 53/53。合入 main（M4/M5/M8）后当前基线：host 46/46、契约 20/20、e2e-turn 33/33，其余不变。
 - 上轮 REVIEW-0.2.0 的观察项 O1–O8 中，O7（盘符段）、O8（配置数值校验）本轮修掉；其余 O1–O6 按原约定保留为路线图 / 低风险观察项，见末节。
 
 ## 问题表
@@ -104,11 +104,11 @@
 |---|---|---|
 | `node --check`（index/client/lib） | 通过 | 通过 |
 | `test-zip --strict` | 27/27 | 27/27 |
-| `test-host --strict` | 40/40 | 40/40 |
+| `test-host --strict` | 46/46（加固轮单独为 40/40） | 46/46 |
 | `check-client-static --strict` | PASS（FAIL=0 WARN=0） | PASS（FAIL=0 WARN=0） |
-| `check-runtime-contract` | 19/19 | 19/19（`--checkout /tmp/dsh040-install`） |
+| `check-runtime-contract` | 20/20（加固轮单独为 19/19；+C13） | 20/20（`--checkout /tmp/dsh040-install`） |
 | `e2e-host` | 20/20 | 20/20 |
-| `e2e-turn` | 22/22 | 22/22 |
+| `e2e-turn` | 33/33（加固轮单独为 22/22；+E/F 段） | 33/33 |
 | `e2e-archive` | 53/53 | 53/53 |
 
 跑法：`PATH="/tmp/pnpm-shim:$PATH" DSH_BIN=<宿主 CLI> node scripts/<脚本>`；契约 0.4 侧加 `--checkout /tmp/dsh040-install`。

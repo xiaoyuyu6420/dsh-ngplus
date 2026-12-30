@@ -110,17 +110,17 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Verification
 
-0.2.1 re-ran every gate on both hosts: DSH 0.3.0-rc.5 (macOS arm64 desktop) and 0.4.0-rc.2 (npm CLI, isolated install). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
+Current main (0.2.1 plus 0.3.0 milestones M1 export/import, M4 branch map, M5 branch graph, M8 diff preview, and the hardening pass) re-ran every gate on both hosts: DSH 0.3.0-rc.5 (macOS arm64 desktop) and 0.4.0-rc.2 (npm CLI, isolated install). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
 
 | Test | Command | Result |
 |---|---|---|
 | ZIP adversarial unit tests | `node scripts/test-zip.mjs --strict` | 27/27 (traversal matrix, symlink/device/FIFO/socket entries, data descriptor, ZIP64 extra, local/central mismatch, CRC tamper, bomb caps, truncation) |
-| Host unit tests | `node scripts/test-host.mjs --strict` | 40/40 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, startup tmp sweep, segment allowlist, config numeric validation, import manifest checks) |
+| Host unit tests | `node scripts/test-host.mjs --strict` | 46/46 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, startup tmp sweep, segment allowlist, config numeric validation, import manifest checks) |
 | Real-host boot smoke | `node scripts/e2e-host.mjs` | 20/20 (isolated DSH_HOME, tarball install, boot, client bundle, API 401/405/404, archive create/list/verify/drill/delete) |
-| Two real turns | `node scripts/e2e-turn.mjs` | 22/22 (isolated home plus a local fake model endpoint; two real conversation turns, checkpoints written to disk, HTTP restore puts the files back; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
+| Two real turns | `node scripts/e2e-turn.mjs` | 33/33 (isolated home plus a local fake model endpoint; two real conversation turns, checkpoints written to disk, HTTP restore puts the files back; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
 | Archive end-to-end | `node scripts/e2e-archive.mjs` | 53/53 (backup, browse, verify, tamper detection, drill, single-session restore with overwrite refusal, delete, module switch, retention pruning, co-install detection, unauthenticated transfer rejection, garbage/bad-manifest/device-entry imports; see [docs/e2e-archive.md](docs/e2e-archive.md)) |
 | Client static check | `node scripts/check-client-static.mjs --strict` | PASS (`ctx.<service>` access matches the `inject` declaration; the bundle loads and applies in a sandbox) |
-| Runtime contract check | `node scripts/check-runtime-contract.mjs` | 19/19 (`DSH_ASAR` may point at any host asar; run this first after upgrading DSH, see [docs/runtime-contract.md](docs/runtime-contract.md)) |
+| Runtime contract check | `node scripts/check-runtime-contract.mjs` | 20/20 (`DSH_ASAR` may point at any host asar; run this first after upgrading DSH, see [docs/runtime-contract.md](docs/runtime-contract.md)) |
 | GUI walkthrough (engine 0.3.8) | ad-hoc CDP script, not a formal gate | two turns show the button row; ↶ previews "will restore 1 file, delete 1"; after confirming, files are restored, the original session is archived and the question is back in the new session's composer; 0 console errors |
 
 All tests use a temporary `DSH_HOME` and never touch your real `~/.dsh`. The e2e scripts report an explicit SKIP when `dsh`, `pnpm` or the network is unavailable.

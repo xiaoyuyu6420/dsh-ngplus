@@ -39,3 +39,5 @@
 - `scripts/test-host.mjs` 3 条新用例：幂等/校验/环/并发不丢边/tree 连通块与存活；`maxLineageEdges=3` 剪枝；坏文件容错 + 导出导入合并。
 - `scripts/e2e-turn.mjs` E 段 8 项真机：`session/fork`（真实宿主 RPC）→ `lineageRecord` → 磁盘 `lineage.json` → `lineageTree`（子视角/父视角，`exists=true`）→ 幂等覆盖 → 反向成环 400。两端 30/30。
 - 其余门禁：host 单测 35/35、client 静态 PASS、契约 19/19、e2e-host 20/20、e2e-archive 48/48（两端一致）。
+
+> 注：以上为对应里程碑验收时的数字；合入加固轮与 M4/M5/M8 后的当前基线：test-zip 27/27、test-host 46/46、契约 20/20、e2e-host 20/20、e2e-turn 33/33、e2e-archive 53/53（两端一致）。
