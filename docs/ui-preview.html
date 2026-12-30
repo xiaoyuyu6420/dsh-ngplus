@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NG+ UI 预览</title>
+<style>
+/* ============ 预览页外壳(不进插件) ============ */
+:root{ color-scheme: light; }
+html[data-theme="dark"]{ color-scheme: dark; }
+*{ box-sizing: border-box; }
+body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+.toolbar{ position:sticky; top:0; z-index:50; display:flex; gap:10px; align-items:center; padding:10px 16px; background:#eceef1; border-bottom:1px solid rgba(15,23,42,.1); }
+html[data-theme="dark"] .toolbar{ background:#17191d; border-bottom-color:rgba(255,255,255,.1); color:#e8eaee; }
+.toolbar button{ font:inherit; font-size:13px; padding:5px 12px; border-radius:6px; border:1px solid rgba(15,23,42,.15); background:#fff; cursor:pointer; }
+html[data-theme="dark"] .toolbar button{ background:#262b33; border-color:rgba(255,255,255,.15); color:#e8eaee; }
+.stage{ padding:28px 32px; }
+.stage + .stage{ border-top:1px dashed rgba(15,23,42,.12); }
+html[data-theme="dark"] .stage + .stage{ border-top-color:rgba(255,255,255,.12); }
+.caption{ font-size:12px; color:#86909c; margin:0 0 14px; letter-spacing:.02em; }
+.row{ display:flex; flex-wrap:wrap; gap:28px; align-items:flex-start; }
+.card-host{ background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,rgba(15,23,42,.12)); border-radius:12px; padding:22px; }
+body{ background:var(--host-bg,#f3f4f6); }
+
+/* ============ 模拟宿主主题变量(与宿主 --dsw-* 同名,浅/深两套) ============ */
+.host, .card-host{
+  --dsw-alias-bg-layer-1:#fff;
+  --dsw-alias-bg-layer-2:#f6f7f9;
+  --dsw-alias-label-primary:#1f2329;
+  --dsw-alias-label-secondary:#4e5969;
+  --dsw-alias-label-tertiary:#86909c;
+  --dsw-alias-border-l1:rgba(15,23,42,.12);
+  --dsw-alias-border-l2:rgba(15,23,42,.2);
+  --dsw-alias-interactive-bg-hover:rgba(15,23,42,.06);
+  --dsw-radius-sm:6px;
+}
+html[data-theme="dark"] .host, html[data-theme="dark"] .card-host{
+  --dsw-alias-bg-layer-1:#1e2229;
+  --dsw-alias-bg-layer-2:#262b33;
+  --dsw-alias-label-primary:#e8eaee;
+  --dsw-alias-label-secondary:#b9bfc9;
+  --dsw-alias-label-tertiary:#8b93a1;
+  --dsw-alias-border-l1:rgba(255,255,255,.12);
+  --dsw-alias-border-l2:rgba(255,255,255,.22);
+  --dsw-alias-interactive-bg-hover:rgba(255,255,255,.08);
+}
+html[data-theme="dark"] body{ background:#17191d; }
+
+/* ============ NG+ 设计 token 与组件样式(与 client.js 注入样式保持一致) ============ */
+.ngp-root{
+  --ngp-gap-1:4px;--ngp-gap-2:6px;--ngp-gap-3:8px;--ngp-gap-4:10px;--ngp-gap-5:12px;
+  --ngp-radius-sm:var(--dsw-radius-sm,6px);--ngp-radius-md:8px;--ngp-radius-lg:10px;--ngp-radius-xl:12px;
+  --ngp-fs-xs:12px;--ngp-fs-sm:13px;--ngp-fs-md:14px;
+  --ngp-t-fast:120ms;--ngp-t-med:160ms;
+  --ngp-surface-1:var(--dsw-alias-bg-layer-1,#fff);
+  --ngp-surface-2:var(--dsw-alias-bg-layer-2,#f6f7f9);
+  --ngp-border:var(--dsw-alias-border-l1,rgba(15,23,42,.12));
+  --ngp-border-strong:var(--dsw-alias-border-l2,rgba(15,23,42,.2));
+  --ngp-txt-1:var(--dsw-alias-label-primary,#1f2329);
+  --ngp-txt-2:var(--dsw-alias-label-secondary,#4e5969);
+  --ngp-txt-3:var(--dsw-alias-label-tertiary,#86909c);
+  --ngp-hover:var(--dsw-alias-interactive-bg-hover,rgba(15,23,42,.06));
+  --ngp-accent:#5b62c8;--ngp-accent-soft:rgba(91,98,200,.12);
+  --ngp-danger:#c0453c;--ngp-danger-soft:rgba(192,69,60,.12);
+  --ngp-success:#2f8a63;--ngp-success-soft:rgba(47,138,99,.12);
+  --ngp-warn:#a9791f;--ngp-warn-soft:rgba(169,121,31,.13);
+  --ngp-shadow:0 6px 20px rgba(15,23,42,.14);
+  font-family:inherit;font-size:var(--ngp-fs-sm);color:var(--ngp-txt-1);
+}
+@media (prefers-color-scheme: dark){
+  /* 预览页用 data-theme 控制;这里保留与 client.js 一致的媒体查询,实际颜色由上方覆盖 */
+}
+
+/* 操作行图标按钮 */
+.ngp-btn{width:28px;height:28px;padding:6px;border:none;border-radius:var(--ngp-radius-sm);background:transparent;color:var(--ngp-txt-3);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease}
+.ngp-btn svg{width:16px;height:16px;flex:none}
+.ngp-btn:hover{background:var(--ngp-hover);color:var(--ngp-txt-2)}
+.ngp-btn:active{background:var(--ngp-hover)}
+.ngp-btn:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:2px}
+.ngp-btn:disabled{opacity:.4;cursor:default}
+.ngp-btn:disabled:hover{background:transparent;color:var(--ngp-txt-3)}
+.ngp-btn--active{color:var(--ngp-danger);background:var(--ngp-danger-soft)}
+.ngp-btn--active:hover{color:var(--ngp-danger);background:var(--ngp-danger-soft)}
+.ngp-btn--star-on,.ngp-btn--star-on:hover{color:var(--ngp-accent)}
+
+/* 静态预览:强制 hover / focus 外观 */
+.force-hover.ngp-btn{background:var(--ngp-hover);color:var(--ngp-txt-2)}
+.force-focus.ngp-btn{outline:2px solid var(--ngp-accent);outline-offset:2px}
+.force-hover.ngp-tbtn{background:var(--ngp-hover);color:var(--ngp-txt-1)}
+
+/* 悬浮面板 */
+.ngp-float{display:flex;flex-direction:column;align-items:flex-end;gap:var(--ngp-gap-2)}
+.ngp-pop{background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:var(--ngp-gap-3) var(--ngp-gap-4);display:flex;flex-direction:column;gap:var(--ngp-gap-2)}
+.ngp-preview{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}
+.ngp-note{font-size:var(--ngp-fs-xs);line-height:1.6;color:var(--ngp-txt-2)}
+.ngp-note--error{color:var(--ngp-danger)}
+.ngp-note--info{color:var(--ngp-txt-2)}
+
+/* 输入控件 */
+.ngp-input{width:100%;box-sizing:border-box;font:inherit;font-size:var(--ngp-fs-sm);line-height:1.5;padding:7px 8px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);background:var(--ngp-surface-1);color:var(--ngp-txt-1);resize:vertical;transition:border-color var(--ngp-t-fast) ease}
+.ngp-input--area{min-height:120px}
+.ngp-input:focus-visible{outline:none;border-color:var(--ngp-accent)}
+.ngp-check{display:inline-flex;align-items:center;gap:6px;font-size:var(--ngp-fs-xs);color:var(--ngp-txt-2);cursor:pointer}
+.ngp-check--muted{color:var(--ngp-txt-3)}
+.ngp-check input{accent-color:var(--ngp-accent)}
+
+/* 文字按钮 */
+.ngp-tbtn{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;background:transparent;cursor:pointer;color:var(--ngp-txt-2);padding:3px 10px;height:24px;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-xs);line-height:1;white-space:nowrap;transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease,border-color var(--ngp-t-fast) ease}
+.ngp-tbtn:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}
+.ngp-tbtn:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:1px}
+.ngp-tbtn:disabled{opacity:.4;cursor:default}
+.ngp-tbtn:disabled:hover{background:transparent;color:var(--ngp-txt-2)}
+.ngp-tbtn--outline{border-color:var(--ngp-border)}
+.ngp-tbtn--primary{background:var(--ngp-txt-1);border-color:var(--ngp-txt-1);color:var(--ngp-surface-1)}
+.ngp-tbtn--primary:hover{background:var(--ngp-txt-1);border-color:var(--ngp-txt-1);color:var(--ngp-surface-1);opacity:.88}
+.ngp-tbtn--danger{color:var(--ngp-danger);background:var(--ngp-danger-soft);border-color:var(--ngp-danger)}
+.ngp-tbtn--danger:hover{color:var(--ngp-danger);background:var(--ngp-danger-soft);border-color:var(--ngp-danger)}
+.ngp-tbtn--ghost-danger{color:var(--ngp-danger);border-color:transparent}
+.ngp-tbtn--ghost-danger:hover{background:var(--ngp-danger-soft);border-color:var(--ngp-danger-soft)}
+
+/* 底部按钮组 */
+.ngp-foot{display:flex;justify-content:flex-end;gap:var(--ngp-gap-2)}
+.ngp-foot--spaced{margin-top:var(--ngp-gap-2);border-top:1px solid var(--ngp-border);padding-top:var(--ngp-gap-2)}
+
+/* 快捷菜单 */
+.ngp-trigger{display:inline-flex;align-items:center;gap:4px;cursor:pointer;border:none;background:transparent;padding:4px 6px;color:var(--ngp-txt-3);border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-sm);transition:background var(--ngp-t-fast) ease,color var(--ngp-t-fast) ease}
+.ngp-trigger:hover{background:var(--ngp-hover);color:var(--ngp-txt-2)}
+.ngp-trigger:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:1px}
+.ngp-trigger__caret{font-size:10px;opacity:.7}
+.ngp-menu{position:relative;display:inline-flex;flex-direction:column;min-width:220px;max-width:340px;max-height:320px;overflow:auto;background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:6px;display:flex;flex-direction:column;gap:2px}
+.ngp-menu__body{display:flex;flex-direction:column;gap:2px}
+.ngp-menu__body .ngp-foot{margin-top:6px}
+.ngp-menu::-webkit-scrollbar{width:6px}
+.ngp-menu::-webkit-scrollbar-thumb{background:var(--ngp-border-strong);border-radius:3px}
+.ngp-menu-group{margin-top:6px;padding-top:6px;border-top:1px solid var(--ngp-border)}
+.ngp-menu-group:first-child{margin-top:0;padding-top:0;border-top:none}
+.ngp-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:6px 8px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-sm);transition:background var(--ngp-t-fast) ease}
+.ngp-row:hover{background:var(--ngp-hover)}
+.ngp-row:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:-1px}
+.ngp-row:disabled{opacity:.45;cursor:default}
+.ngp-row__icon{width:16px;height:16px;flex:none;color:var(--ngp-txt-3);display:inline-flex;align-items:center}
+.ngp-row__label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ngp-row__hint{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);flex:none}
+.ngp-menu-empty{padding:12px 8px;font-size:var(--ngp-fs-sm);color:var(--ngp-txt-3);text-align:center}
+.ngp-mood{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:1100;background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-xl);padding:8px 12px;font-size:var(--ngp-fs-sm);box-shadow:var(--ngp-shadow);white-space:nowrap}
+
+/* 存档面板 */
+.ngp-arc-panel{display:flex;flex-direction:column;gap:var(--ngp-gap-3);font-size:var(--ngp-fs-sm)}
+.ngp-arc-header{display:flex;flex-direction:column;gap:var(--ngp-gap-1)}
+.ngp-arc-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600}
+.ngp-arc-muted{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}
+.ngp-arc-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ngp-gap-2)}
+.ngp-arc-list{display:flex;flex-direction:column;gap:var(--ngp-gap-2)}
+.ngp-arc{border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-md);padding:10px 12px;display:flex;flex-direction:column;gap:var(--ngp-gap-2);background:transparent}
+.ngp-arc--detail{background:var(--ngp-surface-2)}
+.ngp-arc-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ngp-arc-row--actions{gap:var(--ngp-gap-2)}
+.ngp-arc-label{font-weight:600;font-size:var(--ngp-fs-sm)}
+.ngp-arc-label--sub{margin-top:2px}
+.ngp-arc-id{font-size:var(--ngp-fs-xs);font-family:ui-monospace,Menlo,monospace}
+.ngp-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:1px 8px;border-radius:999px}
+.ngp-badge--ok{color:var(--ngp-success);background:var(--ngp-success-soft)}
+.ngp-badge--bad{color:var(--ngp-danger);background:var(--ngp-danger-soft)}
+.ngp-warn{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--ngp-warn-soft);background:var(--ngp-warn-soft);border-radius:var(--ngp-radius-md);padding:10px 12px;color:var(--ngp-txt-2);font-size:var(--ngp-fs-sm);line-height:1.6}
+.ngp-warn__icon{flex:none;width:16px;height:16px;color:var(--ngp-warn);margin-top:2px}
+
+@media (prefers-reduced-motion: reduce){
+  .ngp-btn,.ngp-tbtn,.ngp-row,.ngp-trigger,.ngp-input{transition:none}
+}
+
+/* 截图模式:隐藏工具栏与标注 */
+body.shot .toolbar, body.shot .caption{ display:none; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <strong>NG+ UI 预览</strong>
+  <button id="themeBtn">切换深色</button>
+  <button onclick="location.href='?view=actions&theme=light'">操作行</button>
+  <button onclick="location.href='?view=confirm&theme=light'">确认条</button>
+  <button onclick="location.href='?view=menu&theme=light'">菜单(浅)</button>
+  <button onclick="location.href='?view=menu&theme=dark'">菜单(深)</button>
+  <button onclick="location.href='?view=archive&theme=light'">存档面板</button>
+</div>
+
+<!-- ============ 操作行:默认 / active / hover / focus / 禁用 ============ -->
+<section class="stage host" data-view="actions">
+  <p class="caption">回退按钮:默认态 / 确认中(active) / 悬浮(hover) / 键盘焦点(focus-visible) / 禁用</p>
+  <div class="row">
+    <div class="card-host ngp-root">
+      <div style="display:flex;align-items:center;gap:8px;height:28">
+        <button type="button" class="ngp-btn" title="回退到此" aria-label="回退到此">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.4 6.4h5.1a3.3 3.3 0 0 1 0 6.6H6"/><path d="M7.1 3.5 4.3 6.4l2.8 2.8"/></svg>
+        </button>
+        <button type="button" class="ngp-btn" title="修改并重发" aria-label="修改并重发">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.8 13.2 4.8 5.4 12.6l-3 .9.9-3z"/><path d="m10.2 3.8 2 2"/></svg>
+        </button>
+        <button type="button" class="ngp-btn" title="重新生成" aria-label="重新生成">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5"/><path d="M13 2v3h-3"/></svg>
+        </button>
+        <button type="button" class="ngp-btn" title="复制本轮" aria-label="复制本轮">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V4a1 1 0 0 1 1-1h7"/></svg>
+        </button>
+        <button type="button" class="ngp-btn ngp-btn--star-on" title="取消收藏" aria-label="取消收藏">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.2 4.4 13l.7-4L2.2 6.2l4-.6z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="card-host ngp-root">
+      <div style="display:flex;align-items:center;gap:8px;height:28">
+        <button type="button" class="ngp-btn ngp-btn--active" title="确认回退" aria-label="确认回退">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.4 6.4h5.1a3.3 3.3 0 0 1 0 6.6H6"/><path d="M7.1 3.5 4.3 6.4l2.8 2.8"/></svg>
+        </button>
+        <button type="button" class="ngp-btn force-hover" title="悬浮态" aria-label="悬浮态">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.4 6.4h5.1a3.3 3.3 0 0 1 0 6.6H6"/><path d="M7.1 3.5 4.3 6.4l2.8 2.8"/></svg>
+        </button>
+        <button type="button" class="ngp-btn force-focus" title="焦点态" aria-label="焦点态">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.4 6.4h5.1a3.3 3.3 0 0 1 0 6.6H6"/><path d="M7.1 3.5 4.3 6.4l2.8 2.8"/></svg>
+        </button>
+        <button type="button" class="ngp-btn" disabled title="禁用态" aria-label="禁用态">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.4 6.4h5.1a3.3 3.3 0 0 1 0 6.6H6"/><path d="M7.1 3.5 4.3 6.4l2.8 2.8"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 确认条 / 编辑框 / 提示条 ============ -->
+<section class="stage host" data-view="confirm">
+  <p class="caption">回退确认条:勾选还原文件 · 预览层级 · 危险确认 / 取消;下方为编辑框与提示条</p>
+  <div class="row">
+    <div class="card-host ngp-root ngp-float">
+      <div class="ngp-pop ngp-confirm" style="max-width:420px">
+        <label class="ngp-check"><input type="checkbox" checked>同时还原工作区文件</label>
+        <span class="ngp-preview">将还原 3 个文件，删除 1 个（跳过 0 个被忽略的文件）</span>
+        <div class="ngp-foot">
+          <button type="button" class="ngp-tbtn">取消</button>
+          <button type="button" class="ngp-tbtn ngp-tbtn--danger">确认回退</button>
+        </div>
+      </div>
+      <div class="ngp-pop ngp-confirm" style="max-width:420px">
+        <label class="ngp-check"><input type="checkbox">同时还原工作区文件</label>
+        <span class="ngp-preview">这条提问之前没有可还原的文件记录</span>
+        <div class="ngp-foot">
+          <button type="button" class="ngp-tbtn">取消</button>
+          <button type="button" class="ngp-tbtn ngp-tbtn--danger">确认回退</button>
+        </div>
+      </div>
+      <div class="ngp-pop ngp-note ngp-note--error">操作失败：预览校验超时，请稍后再试</div>
+      <div class="ngp-pop ngp-note ngp-note--info">已回退：还原 3 个文件，删除 1 个</div>
+    </div>
+    <div class="card-host ngp-root">
+      <div class="ngp-pop ngp-edit" style="width:380px">
+        <textarea class="ngp-input" rows="3" placeholder="修改这条提问后重发，原会话归档">把这段说明再压缩成三点，保留结论</textarea>
+        <label class="ngp-check"><input type="checkbox" checked>回退到这条提问之前再发</label>
+        <div class="ngp-foot">
+          <button type="button" class="ngp-tbtn">取消</button>
+          <button type="button" class="ngp-tbtn ngp-tbtn--primary">修改并重发</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 快捷菜单 ============ -->
+<section class="stage host" data-view="menu">
+  <p class="caption">快捷菜单:分组 · 图标 · 提示词 / 历史长列表滚动 · 收藏视图 · 空状态 · 短语编辑</p>
+  <div class="row">
+    <div class="ngp-root">
+      <div class="ngp-menu">
+        <div class="ngp-menu-group">
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" stroke="none" aria-hidden="true"><path d="M5 3l8 5-8 5z"/></svg></span>
+            <span class="ngp-row__label">继续</span>
+            <span class="ngp-row__hint">⏎</span>
+          </button>
+        </div>
+        <div class="ngp-menu-group">
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h10M5 3h6l2 2v9H5z"/><path d="M6 9h4M6 11h2"/></svg></span>
+            <span class="ngp-row__label">常用提示词</span>
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></span>
+          </button>
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 1.5-6.5"/><path d="M3 3v4h4"/><path d="M8 5v4l3 2"/></svg></span>
+            <span class="ngp-row__label">输入历史</span>
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></span>
+          </button>
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.2 4.4 13l.7-4L2.2 6.2l4-.6z"/></svg></span>
+            <span class="ngp-row__label">收藏的消息</span>
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></span>
+          </button>
+        </div>
+        <div class="ngp-menu-group">
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8h7v2a2.5 2.5 0 0 1-2.5 2.5h-2A2.5 2.5 0 0 1 4.5 10z"/><path d="M11.5 8.5h1a1.5 1.5 0 0 1 0 3h-1"/><path d="M6 3.5c.6.6.6 1.4 0 2M9 3.5c.6.6.6 1.4 0 2"/></svg></span>
+            <span class="ngp-row__label">休息提醒</span>
+            <span class="ngp-row__hint">开</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ngp-root">
+      <div class="ngp-menu">
+        <div class="ngp-menu__body">
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 4-4 4 4 4"/></svg></span>
+            <span class="ngp-row__label">返回</span>
+          </button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">把这段说明再压缩成三点，保留结论和优先级</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">帮我梳理一下这个目录里有哪些可复用的脚本</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">继续刚才的调试，先看报错堆栈再定位文件</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">用平实的语言写一段发布说明，不要堆砌形容词</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">对比这两版配置的差异，列出可能影响行为的项</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">检查依赖版本是否有已知漏洞，给出升级建议</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">把这段会议纪要拆成行动项，标注负责人</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">解释这个报错的成因，不要直接改代码</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">整理一份可以复用的提示词模板</span></button>
+          <button type="button" class="ngp-row"><span class="ngp-row__label">继续</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ngp-root">
+      <div class="ngp-menu">
+        <div class="ngp-menu__body">
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 4-4 4 4 4"/></svg></span>
+            <span class="ngp-row__label">返回</span>
+          </button>
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" aria-hidden="true"><path d="M8 2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.2 4.4 13l.7-4L2.2 6.2l4-.6z"/></svg></span>
+            <span class="ngp-row__label">第 12 轮</span>
+          </button>
+          <button type="button" class="ngp-row">
+            <span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" aria-hidden="true"><path d="M8 2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.2 4.4 13l.7-4L2.2 6.2l4-.6z"/></svg></span>
+            <span class="ngp-row__label">第 7 轮</span>
+          </button>
+          <div class="ngp-menu-empty">暂无收藏</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ngp-root">
+      <div class="ngp-menu">
+        <div class="ngp-menu__body">
+          <textarea class="ngp-input ngp-input--area" placeholder="每行一条短语">代码改动先讲清影响面，再给修改建议
+不要直接改代码，先说明思路</textarea>
+          <div class="ngp-foot">
+            <button type="button" class="ngp-tbtn">取消</button>
+            <button type="button" class="ngp-tbtn ngp-tbtn--primary">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 存档面板 ============ -->
+<section class="stage host" data-view="archive">
+  <p class="caption">存档面板:标题与统计 · 同装提示 · 主次按钮 · 存档行与校验徽标 · 明细 · 空状态</p>
+  <div class="row">
+    <div class="card-host ngp-root" style="width:680px">
+      <div class="ngp-arc-panel">
+        <div class="ngp-arc-header">
+          <div class="ngp-arc-title"><span class="ngp-row__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="3" rx="1"/><path d="M4 6.5v6a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-6"/><path d="M6.5 9.5h3"/></svg></span>存档</div>
+          <div class="ngp-arc-muted">把会话、设置和技能存一份在本地；可以校验、演练、只找回其中一条会话。</div>
+          <div class="ngp-arc-muted">存档目录：/Users/xiao/Library/Application Support/dsh-ngplus/archives · 3 份存档 · 12.4 MB · 检查点 18 个会话 · 3.1 MB</div>
+        </div>
+        <div class="ngp-warn"><span class="ngp-warn__icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.6 14.2 13H1.8z"/><path d="M8 6.6v3"/><path d="M8 11.4h.01"/></svg></span>检测到同一 profile 下同时装了 dsh-rewind：二周目会退让，不再记录检查点，避免两套机制互相覆盖。</div>
+        <div class="ngp-arc-controls">
+          <button type="button" class="ngp-tbtn ngp-tbtn--primary">立即备份</button>
+          <button type="button" class="ngp-tbtn ngp-tbtn--outline">刷新</button>
+          <label class="ngp-check ngp-check--muted"><input type="checkbox" checked>启用存档</label>
+        </div>
+        <div class="ngp-note ngp-note--info">备份完成：6 个会话、21 个文件，共 4.2 MB</div>
+        <div class="ngp-arc-list">
+          <div class="ngp-arc">
+            <div class="ngp-arc-row">
+              <span class="ngp-arc-label">会话归档 2026-12-30 16:02</span>
+              <span class="ngp-badge ngp-badge--ok">校验通过</span>
+              <span class="ngp-arc-muted">2026-12-30 16:02</span>
+              <span class="ngp-arc-muted">6 会话 · 21 文件 · 4.2 MB</span>
+            </div>
+            <div class="ngp-arc-row ngp-arc-row--actions">
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">校验</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">演练</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">查看会话</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--ghost-danger">删除</button>
+            </div>
+          </div>
+          <div class="ngp-arc">
+            <div class="ngp-arc-row">
+              <span class="ngp-arc-label">会话归档 2026-12-29 22:40</span>
+              <span class="ngp-badge ngp-badge--bad">未通过</span>
+              <span class="ngp-arc-muted">2026-12-29 22:40</span>
+              <span class="ngp-arc-muted">4 会话 · 12 文件 · 2.8 MB</span>
+            </div>
+            <div class="ngp-arc-row ngp-arc-row--actions">
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">校验</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">演练</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">查看会话</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--danger">确认删除</button>
+              <button type="button" class="ngp-tbtn">取消</button>
+            </div>
+          </div>
+          <div class="ngp-arc">
+            <div class="ngp-arc-row">
+              <span class="ngp-arc-label">会话归档 2026-12-28 11:15</span>
+              <span class="ngp-arc-muted">2026-12-28 11:15</span>
+              <span class="ngp-arc-muted">2 会话 · 7 文件 · 1.5 MB</span>
+            </div>
+            <div class="ngp-arc-row ngp-arc-row--actions">
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">校验</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">演练</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--outline">查看会话</button>
+              <button type="button" class="ngp-tbtn ngp-tbtn--ghost-danger">删除</button>
+            </div>
+          </div>
+        </div>
+        <div class="ngp-arc ngp-arc--detail">
+          <div class="ngp-arc-label">明细 · 会话归档 2026-12-30 16:02</div>
+          <div class="ngp-arc-muted">设置：theme.json · workspace.json</div>
+          <div class="ngp-arc-muted">技能：3 个</div>
+          <div class="ngp-arc-label ngp-arc-label--sub">会话（3）</div>
+          <div class="ngp-arc-row">
+            <span class="ngp-arc-id">c8f3a21e-9b7d</span>
+            <span class="ngp-arc-muted">ws-demo · 1.1 MB · 2026-12-30 16:01</span>
+            <button type="button" class="ngp-tbtn ngp-tbtn--outline">找回此会话</button>
+          </div>
+          <div class="ngp-arc-row">
+            <span class="ngp-arc-id">71bd44c0-2f6a</span>
+            <span class="ngp-arc-muted">ws-demo · 0.6 MB · 2026-12-30 15:48</span>
+            <button type="button" class="ngp-tbtn ngp-tbtn--primary">确认找回</button>
+            <button type="button" class="ngp-tbtn">取消</button>
+          </div>
+        </div>
+        <div class="ngp-menu-empty">还没有存档。点「立即备份」把会话、设置和技能存一份。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function(){
+  const q = new URLSearchParams(location.search);
+  const theme = q.get("theme") || "light";
+  document.documentElement.dataset.theme = theme;
+  const view = q.get("view");
+  if (view) {
+    document.body.classList.add("shot");
+    document.querySelectorAll("[data-view]").forEach(s => {
+      if (s.dataset.view !== view) s.style.display = "none";
+    });
+  }
+  const themeBtn = document.getElementById("themeBtn");
+  themeBtn.textContent = theme === "dark" ? "切换浅色" : "切换深色";
+  themeBtn.onclick = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    location.href = "?view=" + encodeURIComponent(q.get("view") || "") + "&theme=" + next;
+  };
+})();
+</script>
+</body>
+</html>
