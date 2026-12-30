@@ -109,5 +109,6 @@
   "arcImportCancel": "取消",
   "arcImportDone": "导入完成：写入 {written} 个文件，跳过 {skipped} 个已存在的文件",
   "arcImportFailed": "导入失败：{message}",
+  "arcTransferTimeout": "请求超时，请重试",
   "arcTransferHint": "导出包只含二周目自己的数据（存档、检查点、分叉映射、配置），不含宿主会话日志；导入不覆盖已有文件。"
 }
