@@ -30,7 +30,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 设置 → 插件 → 二周目，详情页里有一块「存档」面板：
 
-- **立即备份**：把会话（`$DSH_HOME/sessions/**`）、设置（`settings.yaml` / `settings.json`）、技能（`$DSH_HOME/skills/**`）复制进 `~/.dsh/storages/dsh-ngplus/archives/<编号>/`，每个文件记一份 SHA-256 清单。`session.lock` 和符号链接不收。
+- **立即备份**：把会话（`$DSH_HOME/sessions/**`）、设置（legacy `settings.yaml` / `settings.json`，以及真机活动配置 `profiles/<名>/cordis.patch.yml`、`profiles/<名>/package.json`）、技能（`$DSH_HOME/skills/**`）复制进 `~/.dsh/storages/dsh-ngplus/archives/<编号>/`，每个文件记一份 SHA-256 清单。`session.lock`、符号链接、凭据类文件（`.credentials*`）、`node_modules` 与配置备份档不收录。
 - **校验**：逐文件重算哈希，报「缺失 N 个 / 内容不一致 M 个」。
 - **演练**：把整份存档解到临时目录、逐份复核后清理，验证「真的能恢复」。
 - **会话**：列出这份存档里的会话，点「找回」把其中**一条**补回 `$DSH_HOME/sessions/`。目标已存在就拒绝，不覆盖；归档文件写入前先验哈希。
@@ -72,7 +72,7 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 ## 已知限制
 
 - 检查点只记会话工作区内的文件；`.gitignore` 排除的路径不快照。
-- 单文件超过 8 MiB 或总量超过预算时跳过并如实报告，不会假装快照完整。
+- 单文件超过 `blobSizeCap`（默认 1 MiB）只记指纹、不存内容，还原时跳过并计入 `skipped`；总量超过 blob 预算（默认 500 MiB）时不再存新 blob，跳过项如实上报，不会假装快照完整。
 - 输入历史和收藏存在浏览器本地、按会话隔离（历史上限 50 条、收藏上限 200 条/会话）；回退/分叉后轮次号会变，旧收藏可能指向不同轮次。
 - 存档 MVP 只做整库备份与单会话找回：不能只恢复设置或技能，不能整库回滚（会覆盖现有数据，所以没做）；不能从 dsh-backup 的归档导入（0.2.x 再说）。
 - 存档里的会话列表只有会话编号、工作区、大小和时间，不解析会话正文（不引入 zstd 依赖）。
