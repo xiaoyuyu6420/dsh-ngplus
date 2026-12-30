@@ -1213,6 +1213,110 @@ defineCase("存档: 保留份数 maxArchives=2 时最旧的存档被清理，并
   assert.equal(existsSync(join(env.home, "storages", "dsh-ngplus", "archives", first.json.value.id)), false);
 });
 
+defineCase("存档: 清单里的畸形条目（非对象 / 缺字符串路径）不导致 list/detail/restore 500", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+
+  const created = await mock.api("archiveCreate", { label: "畸形条目" });
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+  const manPath = join(env.home, "storages", "dsh-ngplus", "archives", id, "manifest.json");
+  const man = JSON.parse(await readFile(manPath, "utf8"));
+  man.entries.push({}, "oops", { path: null }, { path: 123 });
+  await writeFile(manPath, JSON.stringify(man));
+
+  const list = await mock.api("archiveList", {});
+  assert.equal(list.status, 200, await dumpApi("list", list));
+  assert.equal(list.json.value.archives.length, 1, "畸形条目不应让整个存档从列表消失");
+
+  const detail = await mock.api("archiveDetail", { id });
+  assert.equal(detail.status, 200, await dumpApi("detail", detail));
+
+  // 合法会话仍可找回；畸形条目被规范化剔除，不抛内部错误
+  await rm(join(env.home, "sessions", "--ws-a--", "session-1"), { recursive: true, force: true });
+  const restore = await mock.api("archiveRestoreSession", { id, workspace: "--ws-a--", sessionId: "session-1" });
+  assert.equal(restore.status, 200, await dumpApi("restore", restore));
+  assert.equal(restore.json.value.restored, 1, "合法条目应正常找回");
+  await assertFileEquals(join(env.home, "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd"), "logdata-1");
+});
+
+defineCase("存档: 备份 / 找回 / 校验后不留 .tmp 临时文件残留", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+
+  const created = await mock.api("archiveCreate", { label: "tmp 残留" });
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+  await mock.api("archiveVerify", { id });
+  await mock.api("archiveDrill", { id });
+
+  const leftover = [];
+  const walk = async (dir) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(abs);
+      else if (entry.name.endsWith(".tmp")) leftover.push(abs);
+    }
+  };
+  await walk(join(env.home, "storages", "dsh-ngplus"));
+  assert.deepEqual(leftover, [], `不应残留 .tmp 文件：${JSON.stringify(leftover)}`);
+});
+
+defineCase("存档: 采集真机活动配置（profiles/<name>/cordis.patch.yml + package.json），排除 node_modules/备份档/凭据", async (env) => {
+  await seedArchiveFixture(env);
+  // 0.3/0.4 真机 profile 布局：活动配置在 profiles/<name>/ 下
+  const prof = join(env.home, "profiles", "web");
+  await mkdir(join(prof, "node_modules", "foo"), { recursive: true });
+  await writeFile(join(prof, "cordis.patch.yml"), "- insert: []\n");
+  await writeFile(join(prof, "package.json"), JSON.stringify({
+    name: "dsh-profile-web",
+    dependencies: {},
+    dsh: { profile: { bundles: ["@deepseek-ai/dsh-base"] } }
+  }));
+  await writeFile(join(prof, "cordis.patch.yml.bak-20261230"), "# old\n");
+  await writeFile(join(prof, "whale-balance.mjs"), "export default {}\n");
+  await writeFile(join(prof, ".credentials.yaml"), "token: leak\n");
+  await writeFile(join(prof, "node_modules", "foo", "index.js"), "module.exports = {}\n");
+  // home 根凭据：本就不走 profile 采集，显式断言不进归档
+  await writeFile(join(env.home, ".credentials.yaml"), "token: root-leak\n");
+
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", {});
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+
+  const detail = await mock.api("archiveDetail", { id });
+  assert.equal(detail.status, 200, await dumpApi("detail", detail));
+  assert.deepEqual(detail.json.value.settings.sort(), [
+    "profiles/web/cordis.patch.yml",
+    "profiles/web/package.json",
+    "settings.yaml"
+  ]);
+
+  const archivedRoot = join(env.home, "storages", "dsh-ngplus", "archives", id, "files");
+  const archivedFiles = [];
+  const walk = async (dir) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const abs = join(dir, e.name);
+      if (e.isDirectory()) await walk(abs);
+      else archivedFiles.push(abs);
+    }
+  };
+  await walk(archivedRoot);
+  const rel = archivedFiles.map((f) => f.slice(archivedRoot.length + 1));
+  for (const forbidden of [".credentials.yaml", "cordis.patch.yml.bak-20261230", "whale-balance.mjs"]) {
+    assert.equal(rel.some((f) => f.endsWith(forbidden)), false, `不应收录 ${forbidden}：${JSON.stringify(rel)}`);
+  }
+  assert.equal(rel.some((f) => f.includes("node_modules")), false, `不应收录 node_modules：${JSON.stringify(rel)}`);
+
+  const verify = await mock.api("archiveVerify", { id });
+  assert.equal(verify.json.value.ok, true, `校验应通过：${JSON.stringify(verify.json.value)}`);
+});
+
 defineCase("落盘上限: 检查点会话目录超出 maxCheckpointSessions 时清最旧的，当前会话不动", async (env) => {
   const ws = await env.ws();
   await writeFile(join(ws, "a.txt"), "A1");
