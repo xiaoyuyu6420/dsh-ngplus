@@ -66,7 +66,8 @@
     "test:contract": "node scripts/check-runtime-contract.mjs",
     "test:e2e": "node scripts/e2e-host.mjs",
     "test:e2e:turn": "node scripts/e2e-turn.mjs",
-    "verify": "node scripts/test-host.mjs --strict && node scripts/check-client-static.mjs --strict && node scripts/check-runtime-contract.mjs && node scripts/e2e-host.mjs && node scripts/e2e-turn.mjs"
+    "test:e2e:archive": "node scripts/e2e-archive.mjs",
+    "verify": "node scripts/test-host.mjs --strict && node scripts/check-client-static.mjs --strict && node scripts/check-runtime-contract.mjs && node scripts/e2e-host.mjs && node scripts/e2e-turn.mjs && node scripts/e2e-archive.mjs"
   },
   "dsh": {
     "bundle": {
