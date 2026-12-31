@@ -69,6 +69,6 @@ Backup 候选为 macOS 本地工作目录的只读打包快照，非已发布 0.
 
 此前 Mac RC2 与本地 Backup 0.16.0 候选实际备份 51/51、Rewind 43/43 和 alpha.1 单独 46/46 仍有效（0.6.1 候选仅修改包版本、测试、CI 和文档）。存档套件 C1 原来伪造仅依赖声明并期待退让，这是旧规则；修正为负控必须不退让，实际启停与唯一检查点写入者由真同装 E2E 检验，未取消任何真实门禁。CI 使用 JS CLI 入口避免 Windows 的 .cmd shell shim；已在 Linux 用相同入口实际升级通过，Windows 结果仍需实测。
 
-复现升级：设 `NGPLUS_TEST_UPGRADE_TARBALL=/path/to/dsh-ngplus-0.6.0.tgz` 并运行 `node scripts/e2e-turn.mjs --fail-on-skip`；使用公开 Release 原包 SHA256：`743c066faee164d7491a32e92459a21e4282cc4ea43f0abbe3da54b0c85ee8b3`。Windows CI 尚未运行，先推测试分支开 PR 跑全矩阵，不打 tag 或发布，绿灯后再合并发版。
+复现升级：设 `NGPLUS_TEST_UPGRADE_TARBALL=/path/to/dsh-ngplus-0.6.0.tgz` 并运行 `node scripts/e2e-turn.mjs --fail-on-skip`；使用公开 Release 原包 SHA256：`743c066faee164d7491a32e92459a21e4282cc4ea43f0abbe3da54b0c85ee8b3`。Windows CI 尚未运行，将候选推至 `dot/ci-ngplus-0.6.1` 测试分支即可触发全矩阵（`dot/ci-*`），不需要开 PR，不打 tag 或发布，绿灯后再考虑合并发版。
 
 分发状态：公开 GitHub v0.6.0 包已下载并核验；npm registry 对 `@xiaoyuyu6420/dsh-ngplus@0.6.0` 返回 E404，不能把 GitHub Release 成功当成 npm 成功。0.6.1 尚未推送、打 tag 或发布。

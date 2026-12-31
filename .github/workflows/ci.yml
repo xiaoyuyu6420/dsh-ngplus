@@ -4,7 +4,11 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    branches: [main]
+    # Temporary validation branches intentionally trigger CI without a PR or tag.
+    branches: [main, 'dot/ci-*']
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
