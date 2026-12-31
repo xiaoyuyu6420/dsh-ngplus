@@ -2,9 +2,11 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-本源码版本 0.6.4：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+本源码版本 0.7.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
 
-0.6.4 给快捷菜单补上收藏搜索与片段导入导出：收藏页可按标题/摘要/会话 id 过滤；提示词片段可导出为 JSON、也能粘贴 JSON 数组或 `标题 | 内容` 文本行导入（去重合并、上限 50、超出丢弃并提示）；宿主新增 `archiveVerify` 接口，校验存档 manifest 与逐文件 sha256（界面入口下一版接）。
+0.7.0 在存档面板加「全部校验」，一次校验所有存档并按存档标出好坏；校验失败时直接列出原因码与文件路径（最多各 3 条），不用再只看到「缺失 N 个、不一致 M 个」。
+
+0.6.4 给快捷菜单补上收藏搜索与片段导入导出：收藏页可按标题/摘要/会话 id 过滤；提示词片段可导出为 JSON、也能粘贴 JSON 数组或 `标题 | 内容` 文本行导入（去重合并、上限 50、超出丢弃并提示）；宿主 `archiveVerify` 接口加严：校验 manifest、条目路径与普通文件（拒符号链接）、逐文件 size/sha256；界面「校验」按钮直接受益，并新增「全部校验」与失败原因展示。
 
 0.6.3 修复对比页读数在部分回合无 token 上报时把已上报合计当成整条分支总量的口径问题，改为写明「N 轮（M 轮 token 未上报）」，并完成真机界面走查取证。
 
@@ -72,7 +74,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ```sh
 # 推荐：从 Releases 下载与所需版本对应的 tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.4/dsh-ngplus-0.6.4.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.0/dsh-ngplus-0.7.0.tgz
 
 # GitHub 源码直装（跟随 main，非固定发布版）
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
@@ -110,6 +112,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 - **回退前先看**：确认条给出「将还原 N 个文件，删除 M 个」、逐文件清单和文本文件的逐行 diff；二进制和超大文件只报大小变化。
 - **轮次读数**：逐轮 token 输入/输出、耗时、改动文件，不引入价表、不显示花费，模型没上报就写「未上报」。
 - **分支对比择优**：同一分叉点的两条分支并排看逐轮问答，默认盲选、揭晓后再采用一条，另一条归档；对比页同时列出两条分支的轮数、token、耗时与改动文件数。
+- **存档校验**：单份校验与「全部校验」，逐文件 size/sha256，失败给出原因码与路径。
 - **离线体检（doctor）**：`node scripts/doctor.mjs [--json] [--fix]`，只读检查检查点 / blob / 存档 / 配置，退出码 0 健康、2 有问题。
 - **快捷升级**：带标题的提示词片段（可导出 JSON、导入 JSON / 文本行）、跨会话收藏（回答文本快照，可搜索，一键填入输入框）、自定义快捷动作（点一下直接发送）。
 
@@ -133,7 +136,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 ## 测试
 
-0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 跑轻量门禁：
+0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 跑轻量门禁；0.7.0 三个宿主全量复跑：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|

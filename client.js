@@ -204,6 +204,10 @@ window.__ModuleLoader__.load({
       arcCancel: "取消",
       arcVerifyOk: "校验通过：{files} 个文件都在，内容一致",
       arcVerifyBad: "校验失败：缺失 {missing} 个，内容不一致 {mismatched} 个",
+      arcVerifyAll: "全部校验",
+      arcVerifyAllOk: "{total} 份存档全部完好",
+      arcVerifyAllBad: "{bad}/{total} 份存档有问题：{detail}",
+      arcVerifyTruncated: "（存档太多，只校验了前 {count} 份）",
       arcBadgeOk: "校验通过",
       arcBadgeBad: "未通过",
       arcManifestBad: "清单损坏 · 已禁止找回",
@@ -446,6 +450,10 @@ window.__ModuleLoader__.load({
       arcCancel: "Cancel",
       arcVerifyOk: "Verified: all {files} files are present and match",
       arcVerifyBad: "Verification failed: {missing} missing, {mismatched} mismatched",
+      arcVerifyAll: "Verify all",
+      arcVerifyAllOk: "All {total} archives verified",
+      arcVerifyAllBad: "{bad}/{total} archives have issues: {detail}",
+      arcVerifyTruncated: "(too many archives; only the first {count} were checked)",
       arcBadgeOk: "Verified",
       arcBadgeBad: "Failed",
       arcManifestBad: "Manifest damaged · restore blocked",
@@ -1748,6 +1756,16 @@ window.__ModuleLoader__.load({
           await refresh();
         }
       };
+      // 0.7.0：把校验失败的原因码与路径直接摆出来（最多 3 条），不再只报个数
+      const issuesBrief = (issues) => {
+        const list = Array.isArray(issues) ? issues : [];
+        const parts = list.slice(0, 3).map((it) => {
+          const reason = it !== null && typeof it === "object" && typeof it.reason === "string" ? it.reason : "unknown";
+          const p = it !== null && typeof it === "object" && typeof it.path === "string" && it.path !== "" ? ` ${it.path}` : "";
+          return reason + p;
+        });
+        return parts.join("; ") + (list.length > 3 ? ` …(+${list.length - 3})` : "");
+      };
       const onVerify = async (id) => {
         const r = await act(`verify:${id}`, () => callApi("archiveVerify", { id }));
         if (r.ok) {
@@ -1755,7 +1773,24 @@ window.__ModuleLoader__.load({
           markBadge(id, v.ok === true);
           setNote(v.ok
             ? { tone: "info", text: T("arcVerifyOk", { files: v.files ?? 0 }) }
-            : { tone: "error", text: T("arcVerifyBad", { missing: (v.missing ?? []).length, mismatched: (v.mismatched ?? []).length }) });
+            : { tone: "error", text: T("arcVerifyBad", { missing: (v.missing ?? []).length, mismatched: (v.mismatched ?? []).length }) + " · " + issuesBrief(v.issues) });
+        }
+      };
+      const onVerifyAll = async () => {
+        const r = await act("verify-all", () => callApi("archiveVerify", {}));
+        if (r.ok) {
+          const v = r.value ?? {};
+          const all = Array.isArray(v.archives) ? v.archives : [];
+          const bad = [];
+          for (const a of all) {
+            if (a === null || typeof a !== "object" || typeof a.id !== "string") continue;
+            markBadge(a.id, a.ok === true);
+            if (a.ok !== true) bad.push(a);
+          }
+          const extra = v.truncated === true ? " " + T("arcVerifyTruncated", { count: all.length }) : "";
+          setNote(bad.length === 0
+            ? { tone: "info", text: T("arcVerifyAllOk", { total: all.length }) + extra }
+            : { tone: "error", text: T("arcVerifyAllBad", { bad: bad.length, total: all.length, detail: bad.slice(0, 3).map((a) => `${a.id}: ${issuesBrief(a.issues)}`).join(" | ") }) + extra });
         }
       };
       const onDrill = async (id) => {
@@ -1921,6 +1956,7 @@ window.__ModuleLoader__.load({
 
       const controls = h("div", { className: "ngp-arc-controls" },
         h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy !== "" || !enabled, onClick: () => void onBackup() }, busy === "backup" ? T("arcBusy") : T("arcBackup")),
+        h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || archives.length === 0, onClick: () => void onVerifyAll() }, busy === "verify-all" ? T("arcBusy") : T("arcVerifyAll")),
         h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "", onClick: () => { setNote(null); void refresh(); } }, T("arcRefresh")),
         h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => void onExport() }, busy === "export" ? T("arcExportBusy") : T("arcExport")),
         h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => onPickFile() }, busy === "import-preview" || busy === "import" ? T("arcImportBusy") : T("arcImport")),
