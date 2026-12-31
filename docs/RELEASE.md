@@ -9,7 +9,7 @@
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出（见下方发版记录） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出 `dsh-ngplus-0.6.1.tgz`（2,053,210 字节，资产 HTTP 200；CI 全绿含 Windows 真宿主；npm 因 NPM_TOKEN 缺失未发布） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | 以 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 version` 实际返回为准 | 首次发布需要有权限的账号；自动发布使用本仓库的 `NPM_TOKEN`，未来可配置可信发布 |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
