@@ -202,6 +202,9 @@ window.__ModuleLoader__.load({
       phraseRemove: "删除这条提示词",
       phraseAddDup: "这条提示词已经存在。",
       phraseAddLimit: "已达 50 条上限，先删几条再新增。",
+      favToPhrase: "存为片段",
+      favToPhraseDone: "已存为提示词片段。",
+      favToPhraseFallbackTitle: "收藏片段",
       phraseTagAll: "全部",
       phraseSortLabel: "排序",
       phraseSortDefault: "默认",
@@ -531,6 +534,9 @@ window.__ModuleLoader__.load({
       phraseRemove: "Remove this prompt",
       phraseAddDup: "This prompt already exists.",
       phraseAddLimit: "The 50-prompt limit is reached — remove some first.",
+      favToPhrase: "Save as prompt",
+      favToPhraseDone: "Saved as a prompt.",
+      favToPhraseFallbackTitle: "Favorite prompt",
       phraseTagAll: "All",
       phraseSortLabel: "Sort",
       phraseSortDefault: "Default",
@@ -2027,6 +2033,23 @@ window.__ModuleLoader__.load({
         setPhrases(next);
         if (removed) dropPhraseStat(removed);
       };
+      // 0.8.2：收藏一键转存为常用提示词片段；只写片段库，不关闭菜单、不填入输入框。
+      const saveFavAsPhrase = (fav) => {
+        const rawText = typeof fav.text === "string" ? fav.text : "";
+        const text = rawText.trim();
+        if (text === "") return;
+        const singleLine = text.split(/\r?\n/).map((line) => line.trim()).join(" ").replace(/\s+/g, " ").trim();
+        const title = singleLine.slice(0, 20) || t("favToPhraseFallbackTitle");
+        const key = `${title}\u0000${text}`;
+        const seen = new Set(phrases.map((p) => `${p.title}\u0000${p.text}`));
+        if (seen.has(key)) { setFavNote({ tone: "error", text: t("phraseAddDup") }); return; }
+        if (phrases.length >= PHRASE_LIMIT) { setFavNote({ tone: "error", text: t("phraseAddLimit") }); return; }
+        const entry = { title, text, tags: [] };
+        const merged = phrases.concat([entry]);
+        savePhraseObjects(merged);
+        setPhrases(merged);
+        setFavNote({ tone: "info", text: t("favToPhraseDone") });
+      };
       const saveActions = () => {
         const next = actionDraft.split("\n").map((line) => {
           const raw = line.trim();
@@ -2431,6 +2454,11 @@ window.__ModuleLoader__.load({
                                       },
                                         h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
                                         h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${shortSid(fav.sessionId)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
+                                      h("button", {
+                                        type: "button", className: "ngp-tbtn ngp-fav__to-phrase", "data-dsh-ngplus-fav-to-phrase": "1",
+                                        title: t("favToPhrase"), "aria-label": t("favToPhrase"),
+                                        onClick: () => saveFavAsPhrase(fav)
+                                      }, t("favToPhrase")),
                                       h("button", {
                                         type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("favoriteRemove"), "aria-label": t("favoriteRemove"),
                                         onClick: () => { removeFavorite(fav.sessionId, fav.turn); setFavs(loadFavorites()); }
@@ -3778,6 +3806,7 @@ window.__ModuleLoader__.load({
             ".ngp-fav__main{flex:1;min-width:0;text-align:left}",
             ".ngp-fav__label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
             ".ngp-fav__remove{flex:none;padding:4px 7px;line-height:1}",
+            ".ngp-fav__to-phrase{flex:none;padding:4px 7px;line-height:1}",
             ".ngp-chip-row{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px}",
             ".ngp-chip{display:inline-flex;align-items:center;border:1px solid var(--ngp-border);background:transparent;color:var(--ngp-txt-2);padding:3px 9px;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-xs);line-height:1;cursor:pointer;white-space:nowrap}",
             ".ngp-chip:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}",
