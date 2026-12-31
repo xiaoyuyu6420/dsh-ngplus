@@ -484,6 +484,41 @@ async function main() {
     }
   }
 
+  // ---------- 4.5) 文案四处同步（client ZH/EN 内嵌字典 + locale/zh.json + locale/en.json） ----------
+  try {
+    const zhStart = source.indexOf("const ZH = {");
+    const enStart = source.indexOf("const EN = {");
+    const keysOfBlock = (block) => new Set([...block.matchAll(/^\s{6}([A-Za-z0-9_]+)\s*:/gm)].map((m) => m[1]));
+    const zhBlock = zhStart >= 0 && enStart > zhStart ? source.slice(zhStart, enStart) : "";
+    const enEnd = enStart >= 0 ? source.indexOf("\n    };", enStart) : -1;
+    const enBlock = enStart >= 0 ? (enEnd > enStart ? source.slice(enStart, enEnd) : source.slice(enStart)) : "";
+    const clientZh = keysOfBlock(zhBlock);
+    const clientEn = keysOfBlock(enBlock);
+    const localeZh = Object.keys(JSON.parse(await readFile(path.join(REPO, "locale", "zh.json"), "utf8")));
+    const localeEn = Object.keys(JSON.parse(await readFile(path.join(REPO, "locale", "en.json"), "utf8")));
+    const localeZhSet = new Set(localeZh);
+    const localeEnSet = new Set(localeEn);
+    if (clientZh.size === 0 || clientEn.size === 0) fail("未能从 client.js 解析出 ZH/EN 内嵌字典");
+    const all = new Set([...clientZh, ...clientEn, ...localeZhSet, ...localeEnSet]);
+    const usedKeys = new Set([...source.matchAll(/\bT\(\s*"([A-Za-z0-9_]+)"/g)].map((m) => m[1]));
+    for (const key of [...all].sort()) {
+      const missingHere = [];
+      if (!clientZh.has(key)) missingHere.push("client.ZH");
+      if (!clientEn.has(key)) missingHere.push("client.EN");
+      if (!localeZhSet.has(key)) missingHere.push("locale/zh.json");
+      if (!localeEnSet.has(key)) missingHere.push("locale/en.json");
+      // 历史遗留：locale JSON 里的 meta 与 mood.* 不在 client 内嵌字典里，按设计放行
+      const legacy = key === "meta" || key.startsWith("mood.");
+      if (missingHere.length > 0 && !legacy) fail(`文案键 ${key} 未四处同步（缺：${missingHere.join("、")}）`);
+    }
+    for (const key of [...usedKeys].sort()) {
+      if (!all.has(key)) fail(`client.js 用到的文案键 ${key} 在四处字典里都找不到`);
+    }
+    info(`文案同步：client.ZH=${clientZh.size} client.EN=${clientEn.size} locale/zh=${localeZhSet.size} locale/en=${localeEnSet.size}，字面量 T() 键=${usedKeys.size}`);
+  } catch (error) {
+    warn(`文案四处同步校验跳过：${error.message}`);
+  }
+
   // ---------- 5) 输出 ----------
   const accessed = [...accessByName.entries()].map(([name, list]) => `${name}×${list.length}`).join(", ") || "(无)";
   const builtins = [...new Set(entries.filter((item) => item.builtin).map((item) => item.name))].sort();
