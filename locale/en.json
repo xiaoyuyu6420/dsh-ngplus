@@ -213,5 +213,15 @@
   "compareReply": "A",
   "compareEmpty": "(no text in this turn)",
   "compareBack": "Back to graph",
-  "comparePicked": "Picked"
+  "comparePicked": "Picked",
+  "quickActions": "Custom quick actions",
+  "quickActionsEmpty": "No custom actions yet. Click Edit to add one per line: name = text to send",
+  "quickActionsHint": "One per line: name = text to send",
+  "quickActionsEdit": "Edit actions",
+  "quickActionsRunFailed": "Could not send — try again",
+  "favoriteAll": "Favorites across sessions",
+  "favoriteItem": "{sid} · turn {turn}",
+  "favoriteRemove": "Remove favorite",
+  "favoriteClickHint": "Click to insert into the current composer",
+  "phraseTitleHint": "One per line; use \"title | text\", or leave the title out to use the beginning of the text"
 }

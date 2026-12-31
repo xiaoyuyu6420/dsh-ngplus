@@ -121,6 +121,16 @@ window.__ModuleLoader__.load({
       quickMenu: "快捷",
       quickMenuTitle: "快捷工具：提示词 / 历史 / 收藏 / 休息提醒",
       quickBack: "返回",
+      quickActions: "自定义快捷动作",
+      quickActionsEmpty: "还没有自定义动作；点「编辑动作」添加，每行一条：名称 = 要发送的内容",
+      quickActionsHint: "每行一条：名称 = 要发送的内容",
+      quickActionsEdit: "编辑动作",
+      quickActionsRunFailed: "发送失败，请再试一次",
+      favoriteAll: "跨会话收藏",
+      favoriteItem: "{sid} · 第 {turn} 轮",
+      favoriteRemove: "移除收藏",
+      favoriteClickHint: "点一下填入当前输入框",
+      phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
       restOn: "开",
       restOff: "关",
@@ -334,6 +344,16 @@ window.__ModuleLoader__.load({
       quickMenu: "Quick",
       quickMenuTitle: "Quick tools: prompts / history / stars / rest reminder",
       quickBack: "Back",
+      quickActions: "Custom quick actions",
+      quickActionsEmpty: "No custom actions yet. Click Edit to add one per line: name = text to send",
+      quickActionsHint: "One per line: name = text to send",
+      quickActionsEdit: "Edit actions",
+      quickActionsRunFailed: "Could not send — try again",
+      favoriteAll: "Favorites across sessions",
+      favoriteItem: "{sid} · turn {turn}",
+      favoriteRemove: "Remove favorite",
+      favoriteClickHint: "Click to insert into the current composer",
+      phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
       restOn: "On",
       restOff: "Off",
@@ -722,6 +742,70 @@ window.__ModuleLoader__.load({
       return [...new Set(arr.filter((n) => Number.isInteger(n)))].slice(-200);
     }
     function saveStars(sessionId, arr) { writeStore(starsKey(sessionId), arr.slice(-200)); }
+    // ---- 0.5.0 跨会话收藏 / 自定义快捷动作 / 带标题的提示词片段 ----
+    const FAVORITES_KEY = "dsh-ngplus.favorites.v1";
+    const QUICK_ACTIONS_KEY = "dsh-ngplus.quickActions.v1";
+    const PHRASES_V2_KEY = "dsh-ngplus.phrases.v1";
+    function loadFavorites() {
+      const arr = readStore(FAVORITES_KEY, []);
+      if (!Array.isArray(arr)) return [];
+      return arr.filter((it) => it !== null && typeof it === "object"
+        && typeof it.sessionId === "string" && Number.isInteger(it.turn) && typeof it.text === "string" && it.text.trim() !== "")
+        .map((it) => ({ sessionId: it.sessionId, turn: it.turn, text: it.text, at: typeof it.at === "number" ? it.at : 0 }))
+        .slice(-100);
+    }
+    function saveFavorites(arr) { writeStore(FAVORITES_KEY, arr.slice(-100)); }
+    function addFavorite(entry) {
+      const arr = loadFavorites().filter((it) => !(it.sessionId === entry.sessionId && it.turn === entry.turn));
+      arr.push({ sessionId: entry.sessionId, turn: entry.turn, text: String(entry.text).slice(0, 4000), at: Date.now() });
+      saveFavorites(arr);
+    }
+    function removeFavorite(sessionId, turn) {
+      saveFavorites(loadFavorites().filter((it) => !(it.sessionId === sessionId && it.turn === turn)));
+    }
+    function loadQuickActions() {
+      const arr = readStore(QUICK_ACTIONS_KEY, []);
+      if (!Array.isArray(arr)) return [];
+      return arr.map((it) => {
+        if (typeof it === "string") {
+          const idx = it.indexOf("=");
+          if (idx > 0) { const label = it.slice(0, idx).trim(); const text = it.slice(idx + 1).trim(); return label !== "" && text !== "" ? { label, text } : null; }
+          const text = it.trim();
+          return text !== "" ? { label: text.slice(0, 12), text } : null;
+        }
+        if (it !== null && typeof it === "object" && typeof it.label === "string" && typeof it.text === "string" && it.label.trim() !== "" && it.text.trim() !== "") {
+          return { label: it.label.trim().slice(0, 30), text: it.text.trim().slice(0, 4000) };
+        }
+        return null;
+      }).filter(Boolean).slice(0, 20);
+    }
+    function saveQuickActions(arr) { writeStore(QUICK_ACTIONS_KEY, arr.slice(0, 20)); }
+    function parsePhraseLine(line) {
+      const raw = String(line ?? "").trim();
+      if (raw === "") return null;
+      const idx = raw.indexOf(" | ");
+      if (idx > 0) {
+        const title = raw.slice(0, idx).trim();
+        const text = raw.slice(idx + 3).trim();
+        if (title !== "" && text !== "") return { title: title.slice(0, 40), text };
+      }
+      return { title: raw.slice(0, 18), text: raw };
+    }
+    function loadPhraseObjects() {
+      const arr = readStore(PHRASES_V2_KEY, null);
+      const legacy = arr === null ? readStore(PHRASES_KEY, []) : arr;
+      if (!Array.isArray(legacy)) return [];
+      return legacy.map((it) => {
+        if (typeof it === "string") return parsePhraseLine(it);
+        if (it !== null && typeof it === "object" && typeof it.text === "string" && it.text.trim() !== "") {
+          const text = it.text.trim();
+          const title = typeof it.title === "string" && it.title.trim() !== "" ? it.title.trim().slice(0, 40) : text.slice(0, 18);
+          return { title, text };
+        }
+        return null;
+      }).filter(Boolean).slice(0, 50);
+    }
+    function savePhraseObjects(list) { writeStore(PHRASES_V2_KEY, list.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`)); }
     function jumpToTurn(turn) {
       safeDom(() => {
         const el = document.querySelector(`[data-chat-turn="${turn}"]`);
@@ -1102,6 +1186,15 @@ window.__ModuleLoader__.load({
           if (i >= 0) next.splice(i, 1); else next.push(info.turn);
           saveStars(sessionId, next);
           setStarred(i < 0);
+          // 0.5.0：收藏时把这一轮的回答文本一并存进跨会话收藏（取消收藏时移除）
+          if (i >= 0) {
+            removeFavorite(sessionId, info.turn);
+          } else {
+            const full = typeof mdText === "string" ? mdText : "";
+            const answer = full.includes("## A\n") ? full.slice(full.indexOf("## A\n") + 6) : full;
+            const replyText = answer.trim() !== "" ? answer : (typeof info.userText === "string" ? info.userText : "");
+            if (typeof replyText === "string" && replyText.trim() !== "") addFavorite({ sessionId, turn: info.turn, text: replyText.trim() });
+          }
         });
       };
 
@@ -1223,10 +1316,7 @@ window.__ModuleLoader__.load({
     // ---- composer toolbar ----
 
     const PHRASES_KEY = "dsh-ngplus.phrases";
-    function loadPhrases() {
-      const arr = readStore(PHRASES_KEY, []);
-      return Array.isArray(arr) ? arr.filter((s) => typeof s === "string" && s !== "") : [];
-    }
+    function loadPhrases() { return loadPhraseObjects(); }
     function useActiveSession(sessionId) {
       useEffect(() => {
         currentSessionId = sessionId;
@@ -1293,6 +1383,10 @@ window.__ModuleLoader__.load({
       const [editing, setEditing] = useState(false);
       const [draft, setDraft] = useState("");
       const [phrases, setPhrases] = useState(loadPhrases);
+      const [actions, setActions] = useState(loadQuickActions);
+      const [actionEditing, setActionEditing] = useState(false);
+      const [actionDraft, setActionDraft] = useState("");
+      const [favs, setFavs] = useState(loadFavorites);
       const [items, setItems] = useState(() => historyCache.get(sessionId) ?? loadHistory(sessionId));
       const [stars, setStars] = useState(() => loadStars(sessionId));
       const [busy, setBusy] = useState(false);
@@ -1315,26 +1409,42 @@ window.__ModuleLoader__.load({
       }, [open]);
       const openView = (v) => {
         if (v === "history") setItems(historyCache.get(sessionId) ?? loadHistory(sessionId));
-        if (v === "stars") setStars(loadStars(sessionId));
+        if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); }
+        if (v === "actions") setActions(loadQuickActions());
         setEditing(false);
+        setActionEditing(false);
         setView(v);
       };
       const insert = (text) => { void setDraftOn(ctx, sessionId, text); close(); };
       const save = () => {
-        const next = draft.split("\n").map((s) => s.trim()).filter((s) => s !== "");
-        writeStore(PHRASES_KEY, next);
+        const next = draft.split("\n").map(parsePhraseLine).filter(Boolean).slice(0, 50);
+        savePhraseObjects(next);
         setPhrases(next);
         setEditing(false);
       };
-      const doContinue = async () => {
+      const saveActions = () => {
+        const next = actionDraft.split("\n").map((line) => {
+          const raw = line.trim();
+          if (raw === "") return null;
+          const idx = raw.indexOf("=");
+          const label = idx > 0 ? raw.slice(0, idx).trim() : raw.slice(0, 12);
+          const text = idx > 0 ? raw.slice(idx + 1).trim() : raw;
+          return label !== "" && text !== "" ? { label: label.slice(0, 30), text: text.slice(0, 4000) } : null;
+        }).filter(Boolean).slice(0, 20);
+        saveQuickActions(next);
+        setActions(next);
+        setActionEditing(false);
+      };
+      const doSend = async (text, closeAfter = true) => {
         if (busy) return;
         setBusy(true);
         setFailed(false);
-        const sent = await runGuarded(() => sendText(ctx, sessionId, t("continueText")));
+        const sent = await runGuarded(() => sendText(ctx, sessionId, text));
         setBusy(false);
         if (!sent.ok || sent.value !== true) setFailed(true);
-        else close();
+        else if (closeAfter) close();
       };
+      const doContinue = async () => { await doSend(t("continueText")); };
       const toggleRest = () => { const next = !restOn; setRestOn(next); setRestEnabled(next); };
 
       const menuRow = (label, onClick, opts = {}) => h("button", {
@@ -1360,7 +1470,7 @@ window.__ModuleLoader__.load({
         open ? h("div", { className: "ngp-menu" },
           editing
             ? h("div", { className: "ngp-menu__body" },
-                h("textarea", { className: "ngp-input ngp-input--area", value: draft, onChange: (e) => setDraft(e.target.value), placeholder: t("phraseHint") }),
+                h("textarea", { className: "ngp-input ngp-input--area", value: draft, onChange: (e) => setDraft(e.target.value), placeholder: t("phraseTitleHint") }),
                 h("div", { className: "ngp-foot" },
                   h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: save }, t("phraseSave")),
                   h("button", { type: "button", className: "ngp-tbtn", onClick: () => setEditing(false) }, t("cancel"))))
@@ -1368,20 +1478,42 @@ window.__ModuleLoader__.load({
               ? h("div", null,
                   h("div", { className: "ngp-menu-group" },
                     menuRow(t("continueBtn"), () => void doContinue(), { icon: ContinueIcon, chevron: false, hint: busy ? "…" : "⏎", disabled: busy })),
+                  actions.length > 0 ? h("div", { className: "ngp-menu-group", "data-dsh-ngplus-quick-actions": "1" },
+                    actions.map((a) => h("button", { key: `${a.label}-${a.text.slice(0, 8)}`, type: "button", className: "ngp-row", disabled: busy, title: a.text, "data-dsh-ngplus-action-label": a.label, onClick: () => void doSend(a.text) },
+                      h("span", { className: "ngp-row__label" }, a.label)))) : null,
                   h("div", { className: "ngp-menu-group" },
                     menuRow(t("phrasePanel"), () => openView("phrases"), { icon: PhraseIcon }),
+                    menuRow(t("quickActions"), () => openView("actions"), { icon: PhraseIcon }),
                     menuRow(t("history"), () => openView("history"), { icon: HistoryIcon }),
                     menuRow(t("starred"), () => openView("stars"), { icon: StarIcon })),
                   h("div", { className: "ngp-menu-group" },
                     menuRow(t("restReminder"), toggleRest, { icon: RestIcon, chevron: false, hint: restOn ? t("restOn") : t("restOff") })),
-                  failed ? h("div", { className: "ngp-note ngp-note--error" }, t("continueFailed")) : null)
+                  failed ? h("div", { className: "ngp-note ngp-note--error" }, t("quickActionsRunFailed")) : null)
               : view === "phrases"
                 ? h("div", { className: "ngp-menu__body" },
                     menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
                     phrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("phraseEmpty")) : null,
-                    phrases.map((p) => h("button", { key: p, type: "button", className: "ngp-row", onClick: () => insert(p) }, h("span", { className: "ngp-row__label" }, p))),
+                    phrases.map((p) => h("button", { key: `${p.title}-${p.text.slice(0, 12)}`, type: "button", className: "ngp-row", title: p.text, onClick: () => insert(p.text) },
+                      h("span", { className: "ngp-row__label" }, p.title),
+                      h("span", { className: "ngp-row__hint" }, p.text.slice(0, 24) + (p.text.length > 24 ? "…" : "")))),
                     h("div", { className: "ngp-foot ngp-foot--spaced" },
-                      h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setDraft(phrases.join("\n")); setEditing(true); } }, t("phraseEdit"))))
+                      h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setDraft(phrases.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`).join("\n")); setEditing(true); } }, t("phraseEdit"))))
+              : view === "actions"
+                ? h("div", { className: "ngp-menu__body", "data-dsh-ngplus-actions-view": "1" },
+                    menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
+                    actionEditing
+                      ? h("div", { className: "ngp-menu__body" },
+                          h("textarea", { className: "ngp-input ngp-input--area", value: actionDraft, rows: 4, onChange: (e) => setActionDraft(e.target.value), placeholder: t("quickActionsHint") }),
+                          h("div", { className: "ngp-foot" },
+                            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: saveActions }, t("phraseSave")),
+                            h("button", { type: "button", className: "ngp-tbtn", onClick: () => setActionEditing(false) }, t("cancel"))))
+                      : h("div", null,
+                          actions.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("quickActionsEmpty")) : null,
+                          actions.map((a) => h("button", { key: `${a.label}-${a.text.slice(0, 8)}`, type: "button", className: "ngp-row", disabled: busy, title: a.text, onClick: () => void doSend(a.text) },
+                            h("span", { className: "ngp-row__label" }, a.label),
+                            h("span", { className: "ngp-row__hint" }, a.text.slice(0, 24) + (a.text.length > 24 ? "…" : "")))),
+                          h("div", { className: "ngp-foot ngp-foot--spaced" },
+                            h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-actions-edit": "1", onClick: () => { setActionDraft(actions.map((a) => `${a.label} = ${a.text}`).join("\n")); setActionEditing(true); } }, t("quickActionsEdit")))))
                 : view === "history"
                   ? h("div", { className: "ngp-menu__body" },
                       menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
@@ -1394,7 +1526,20 @@ window.__ModuleLoader__.load({
                         ? h("div", { className: "ngp-menu-empty" }, t("starredEmpty"))
                         : stars.map((turn) => h("button", { key: String(turn), type: "button", className: "ngp-row", onClick: () => { jumpToTurn(turn); close(); } },
                             h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
-                            h("span", { className: "ngp-row__label" }, t("starTurn", { turn })))))) : null,
+                            h("span", { className: "ngp-row__label" }, t("starTurn", { turn })))),
+                      favs.length > 0 ? h("div", { className: "ngp-menu-group", "data-dsh-ngplus-favorites": "1" },
+                        h("div", { className: "ngp-menu-empty" }, t("favoriteAll")),
+                        favs.slice().reverse().map((fav) => h("div", { key: `${fav.sessionId}-${fav.turn}`, className: "ngp-fav" },
+                          h("button", {
+                            type: "button", className: "ngp-row ngp-fav__main", title: `${t("favoriteClickHint")}\n${fav.text}`,
+                            onClick: () => insert(fav.text)
+                          },
+                            h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
+                            h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${fav.sessionId.slice(0, 8)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
+                          h("button", {
+                            type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("favoriteRemove"), "aria-label": t("favoriteRemove"),
+                            onClick: () => { removeFavorite(fav.sessionId, fav.turn); setFavs(loadFavorites()); }
+                          }, "×")))) : null)) : null,
         mood !== null ? h("div", { className: "ngp-mood" }, mood.text) : null
       );
     }
@@ -2512,6 +2657,10 @@ window.__ModuleLoader__.load({
             ".ngp-cmp-reply{color:var(--ngp-txt-2)}",
             ".ngp-cmp-tag{display:inline-block;margin-right:4px;color:var(--ngp-txt-3);font-weight:600}",
             ".ngp-cmp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}",
+            ".ngp-fav{display:flex;align-items:center;gap:4px;min-width:0}",
+            ".ngp-fav__main{flex:1;min-width:0;text-align:left}",
+            ".ngp-fav__label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-fav__remove{flex:none;padding:4px 7px;line-height:1}",
             ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
             ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
             ".ngp-lin-list{display:flex;flex-direction:column;gap:2px}",

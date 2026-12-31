@@ -213,5 +213,15 @@
   "compareReply": "答",
   "compareEmpty": "（这一轮没有文本）",
   "compareBack": "返回图谱",
-  "comparePicked": "已选"
+  "comparePicked": "已选",
+  "quickActions": "自定义快捷动作",
+  "quickActionsEmpty": "还没有自定义动作；点「编辑动作」添加，每行一条：名称 = 要发送的内容",
+  "quickActionsHint": "每行一条：名称 = 要发送的内容",
+  "quickActionsEdit": "编辑动作",
+  "quickActionsRunFailed": "发送失败，请再试一次",
+  "favoriteAll": "跨会话收藏",
+  "favoriteItem": "{sid} · 第 {turn} 轮",
+  "favoriteRemove": "移除收藏",
+  "favoriteClickHint": "点一下填入当前输入框",
+  "phraseTitleHint": "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字"
 }

@@ -3,13 +3,13 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.4.0）
+## 1. 渠道一览（0.5.0）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 待发布 | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | ⛔ 未发布，等命名/方向最终确认 | 需要本仓库 `NPM_TOKEN` secret；有效 token 在用户手里（dsh-backup 仓库那份 12-07 更新过、12-29 验证有效） |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
@@ -44,10 +44,19 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 
 1. 名字已定：「二周目 NG+」(`dsh-ngplus`)。npm 包名一发基本定死。
 2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-ngplus`。
-3. `gh workflow run publish.yml --ref v0.4.0`（或重推 tag）。
+3. `gh workflow run publish.yml --ref v0.5.0`（或重推 tag）。
    publish.yml 对 E404/E403/EOTP 只发 warning 放行，其它错误照常失败。
 
 ## 4. 发版记录
+
+### 0.5.0（2026-12-31）
+
+快捷升级（纯客户端）：
+- 提示词片段库：`标题 | 内容` 编辑 + 旧 `dsh-ngplus.phrases` 自动迁移，列表显示标题与摘要。
+- 跨会话收藏：★ 收藏同时保存该轮回答文本快照（`favorites.v1`，上限 100）；「收藏的消息」页新增「跨会话收藏」分组，点击填入当前输入框、可移除。
+- 自定义快捷动作：`quickActions.v1`（`名称 = 内容`，最多 20 条），根菜单直接列出并一键发送；子视图可编辑。
+- 10 个文案键四处同步；无宿主改动，门禁保持：ZIP 27/27、host 59/59、client 静态 PASS、契约 20/20、host e2e 20/20、e2e-turn 47/47（0.3）/45/45（0.4、0.4.1）、e2e-archive 53/53。
+- 文档 `docs/m0.5-quick-upgrade.md`、README/README.en/PLAN 同步。
 
 ### 0.4.0（2026-12-31）
 
