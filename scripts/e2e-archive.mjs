@@ -664,12 +664,24 @@ async function main() {
     `HTTP ${dExport.status} type=${dExport.headers.get("content-type")} cd=${dExport.headers.get("content-disposition")} bytes=${dExport.buffer.length}`,
   );
 
-  // 系统 unzip 能用它（macOS/Linux 自带；没有就跳过这一条，不算失败）
+  // Validate independent archive tooling, including native Windows bsdtar
+  // when unzip is absent. Compare every extracted byte, not just filenames.
   const zipPath = path.join(homeD, "ngplus-export.zip");
   fs.writeFileSync(zipPath, dExport.buffer);
   const unzipCheck = run("unzip", ["-t", zipPath]);
-  if (unzipCheck.error?.code === "ENOENT") {
-    warn("D3 系统没有 unzip，跳过「第三方工具可读」检查");
+  if (unzipCheck.error?.code === "ENOENT" && process.platform === "win32") {
+    const externalDir = path.join(homeD, "external-zip-check");
+    fs.mkdirSync(externalDir, { recursive: true });
+    const extracted = run("tar.exe", ["-xf", zipPath, "-C", externalDir]);
+    const entries = zipMod.readZip(dExport.buffer);
+    const matches = extracted.ok && [...entries].every(([name, { data }]) => {
+      const file = path.join(externalDir, ...name.split("/"));
+      return fs.existsSync(file) && fs.readFileSync(file).equals(data);
+    });
+    check("D3 Windows 系统 tar.exe 可解压 ZIP，所有条目逐字节一致", matches, tail(extracted.stdout + extracted.stderr, 8));
+  } else if (unzipCheck.error?.code === "ENOENT") {
+    if (FAIL_ON_SKIP) check("D3 独立 ZIP 工具可用", false, "unzip 不可用");
+    else warn("D3 系统没有 unzip，跳过「第三方工具可读」检查");
   } else {
     check("D3 系统 unzip -t 能完整校验导出包", unzipCheck.ok, tail(unzipCheck.stdout + unzipCheck.stderr, 8));
   }
