@@ -2560,5 +2560,61 @@ defineCase("0.3.1 存档找回原子性: 中途校验失败不留目标目录与
   assert.deepEqual(leftovers, [], "不得残留临时目录");
 });
 
+defineCase("0.4.0 分支对比: 逐轮提问/回答提取、共同前缀与分叉轮、关系标注与错误校验", async (env) => {
+  const msg = (turn, text, kind = "user") => ev("user/message", turn * 10, { turn, role: "user", content: [{ type: "text", text }], source: { kind } });
+  const ans = (turn, text) => ev("assistant/message", turn * 10 + 1, { turn, step: 0, message: { role: "assistant", content: [{ type: "text", text }] } });
+  const eventsLeft = [
+    ev("turn/start", 1, { turn: 1 }), msg(1, "同一个问题"), ans(1, "左边回答一"), ev("turn/end", 4, { turn: 1, reason: { kind: "completed" } }),
+    ev("turn/start", 5, { turn: 2 }), msg(2, "继续走左边"), ans(2, "左边回答二"), ev("turn/end", 8, { turn: 2, reason: { kind: "completed" } })
+  ];
+  const eventsRight = [
+    ev("turn/start", 1, { turn: 1 }), msg(1, "同一个问题"), ans(1, "右边回答一"), ev("turn/end", 4, { turn: 1, reason: { kind: "completed" } }),
+    ev("turn/start", 5, { turn: 2 }), msg(2, "改走右边"), ans(2, "右边回答二"), ev("turn/end", 8, { turn: 2, reason: { kind: "completed" } })
+  ];
+  const ws = await env.ws("ws-cmp");
+  const sessions = [
+    mkSession({ id: "s-cmp-left", cwd: ws, events: eventsLeft }),
+    mkSession({ id: "s-cmp-right", cwd: ws, events: eventsRight }),
+    mkSession({ id: "s-cmp-same", cwd: ws, events: eventsLeft }),
+    mkSession({ id: "s-cmp-unrelated", cwd: ws, events: [ev("turn/start", 1, { turn: 1 }), msg(1, "完全无关的问题"), ans(1, "无关回答"), ev("turn/end", 4, { turn: 1, reason: { kind: "completed" } })] })
+  ];
+  const { mock } = await env.start({ sessions });
+  const cmp = await mock.api("compareSessions", { leftSessionId: "s-cmp-left", rightSessionId: "s-cmp-right" });
+  assert.equal(cmp.status, 200, await dumpApi("compareSessions", cmp));
+  const v = cmp.json.value;
+  assert.equal(v.sharedTurns, 1);
+  assert.equal(v.divergenceTurn, 2);
+  assert.equal(v.identical, false);
+  assert.equal(v.left.turns.length, 2);
+  assert.equal(v.left.turns[0].prompt, "同一个问题");
+  assert.equal(v.left.turns[0].reply, "左边回答一");
+  assert.equal(v.right.turns[1].prompt, "改走右边");
+  assert.equal(v.right.turns[1].reply, "右边回答二");
+  assert.equal(v.relation, null);
+
+  // 关系来自 lineage：左侧是父时标注 left-parent
+  await mock.api("lineageRecord", { childSessionId: "s-cmp-right", parentSessionId: "s-cmp-left", atSeq: 2, summary: "分叉" });
+  const withRel = await mock.api("compareSessions", { leftSessionId: "s-cmp-left", rightSessionId: "s-cmp-right" });
+  assert.equal(withRel.json.value.relation?.kind, "left-parent");
+  assert.equal(withRel.json.value.relation?.atSeq, 2);
+
+  const same = await mock.api("compareSessions", { leftSessionId: "s-cmp-left", rightSessionId: "s-cmp-same" });
+  assert.equal(same.status, 200);
+  assert.equal(same.json.value.identical, true);
+  assert.equal(same.json.value.divergenceTurn, null);
+  assert.equal(same.json.value.sharedTurns, 2);
+
+  const unrelated = await mock.api("compareSessions", { leftSessionId: "s-cmp-left", rightSessionId: "s-cmp-unrelated" });
+  assert.equal(unrelated.json.value.sharedTurns, 0);
+  assert.equal(unrelated.json.value.divergenceTurn, 1);
+  assert.equal(unrelated.json.value.identical, false);
+
+  assert.equal((await mock.api("compareSessions", { leftSessionId: "s-cmp-left", rightSessionId: "s-cmp-left" })).status, 400);
+  assert.equal((await mock.api("compareSessions", { leftSessionId: "../x", rightSessionId: "s-cmp-right" })).status, 400);
+  const missing = await mock.api("compareSessions", { leftSessionId: "s-cmp-left", rightSessionId: "s-missing-cmp" });
+  assert.equal(missing.status, 200);
+  assert.deepEqual(missing.json.value.right.turns, [], "读不到/不存在的会话按空记录处理，不把对比打成 500");
+});
+
 // ---------------------------------------------------------------------------
 process.exitCode = await main();

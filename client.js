@@ -211,6 +211,29 @@ window.__ModuleLoader__.load({
       timelineNoUsage: "token 未上报",
       timelineChanged: "改动 {n} 个文件",
       timelineNoFiles: "无改动文件",
+      compareTab: "分支对比",
+      comparePick: "选择两条分支对比",
+      compareCancelPick: "取消选择",
+      compareStart: "对比选中的两条（{n}/2）",
+      compareLoading: "正在读取两条分支…",
+      compareFailed: "对比失败：{message}",
+      compareBlind: "盲选模式：先不显示哪条是哪条，看完回答再揭晓",
+      compareReveal: "揭晓是哪条",
+      compareBlindAgain: "重新遮住",
+      compareSideA: "分支 A",
+      compareSideB: "分支 B",
+      compareAdopt: "采用这条作主线",
+      compareAdoptFailed: "切换失败：{message}",
+      compareShared: "前 {n} 轮提问相同",
+      compareDiverge: "从第 {n} 轮开始不同",
+      compareIdentical: "两条会话当前记录一致，没有分叉后的新内容",
+      comparePickHint: "点节点选择两条要对比的分支（最多两条）",
+      comparePickBad: "请选择两条不同的分支",
+      comparePrompt: "问",
+      compareReply: "答",
+      compareEmpty: "（这一轮没有文本）",
+      compareBack: "返回图谱",
+      comparePicked: "已选",
       lineageUntitled: "未命名会话",
     };
     const EN = {
@@ -401,6 +424,29 @@ window.__ModuleLoader__.load({
       timelineNoUsage: "token usage not reported",
       timelineChanged: "{n} files changed",
       timelineNoFiles: "No files changed",
+      compareTab: "Branch compare",
+      comparePick: "Compare two branches",
+      compareCancelPick: "Cancel selection",
+      compareStart: "Compare selected ({n}/2)",
+      compareLoading: "Reading both branches…",
+      compareFailed: "Compare failed: {message}",
+      compareBlind: "Blind mode: the branch labels stay hidden until you reveal them",
+      compareReveal: "Reveal branches",
+      compareBlindAgain: "Hide again",
+      compareSideA: "Branch A",
+      compareSideB: "Branch B",
+      compareAdopt: "Adopt as main branch",
+      compareAdoptFailed: "Could not switch: {message}",
+      compareShared: "First {n} prompts are identical",
+      compareDiverge: "Diverges from turn {n}",
+      compareIdentical: "Both sessions currently have identical records — nothing diverged yet",
+      comparePickHint: "Click nodes to pick two branches to compare (max 2)",
+      comparePickBad: "Pick two different branches",
+      comparePrompt: "Q",
+      compareReply: "A",
+      compareEmpty: "(no text in this turn)",
+      compareBack: "Back to graph",
+      comparePicked: "Picked",
       lineageUntitled: "Untitled session",
     };
 
@@ -1899,6 +1945,12 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState("lineage");
       const [timeline, setTimeline] = useState(null);
       const [tlError, setTlError] = useState("");
+      const [pickMode, setPickMode] = useState(false);
+      const [pickIds, setPickIds] = useState([]);
+      const [compare, setCompare] = useState(null);
+      const [cmpError, setCmpError] = useState("");
+      const [blind, setBlind] = useState(true);
+      const [adopting, setAdopting] = useState(false);
       const mountedRef = useRef(true);
       const anchorRef = useRef(null);
       const floatRef = useRef(null);
@@ -1969,6 +2021,10 @@ window.__ModuleLoader__.load({
         if (open) { setOpen(false); return; }
         setOpen(true);
         setView("lineage");
+        setPickMode(false);
+        setPickIds([]);
+        setCompare(null);
+        setCmpError("");
         setTree(null);
         setTimeline(null);
         void load();
@@ -1977,6 +2033,8 @@ window.__ModuleLoader__.load({
       const switchView = (next) => {
         if (view === next) return;
         setNote("");
+        setPickMode(false);
+        setPickIds([]);
         setView(next);
         if (next === "timeline") {
           setTimeline(null);
@@ -1984,6 +2042,56 @@ window.__ModuleLoader__.load({
         } else {
           setTree(null);
           void load();
+        }
+      };
+
+      const runCompare = async (leftId, rightId) => {
+        setCmpError("");
+        setCompare(null);
+        try {
+          const value = await callApi("compareSessions", { leftSessionId: leftId, rightSessionId: rightId });
+          if (mountedRef.current) setCompare(value ?? null);
+        } catch (err) {
+          if (mountedRef.current) setCmpError(err instanceof Error ? err.message : String(err));
+        }
+      };
+
+      const togglePick = (node) => {
+        if (node === null || node === undefined || node.id === undefined) return;
+        if (node.exists === false) { setNote(T("lineageMissing")); return; }
+        setNote("");
+        setPickIds((prev) => {
+          if (prev.includes(node.id)) return prev.filter((id) => id !== node.id);
+          if (prev.length >= 2) return prev;
+          return [...prev, node.id];
+        });
+      };
+
+      const startCompare = () => {
+        if (pickIds.length !== 2 || pickIds[0] === pickIds[1]) { setNote(T("comparePickBad")); return; }
+        setNote("");
+        setView("compare");
+        setBlind(true);
+        void runCompare(pickIds[0], pickIds[1]);
+      };
+
+      const adoptBranch = async (chosenId, otherId) => {
+        if (adopting) return;
+        setAdopting(true);
+        setNote("");
+        try {
+          const opened = safeCompute({ ok: false, message: "" }, () => {
+            ctx.uiWorkspace.openSession(chosenId);
+            return { ok: true, message: "" };
+          });
+          if (!opened.ok) {
+            setNote(T("compareAdoptFailed", { message: opened.message }));
+            return;
+          }
+          try { await archive(ctx, otherId); } catch {}
+          if (mountedRef.current) { setOpen(false); setBlind(true); }
+        } finally {
+          if (mountedRef.current) setAdopting(false);
         }
       };
 
@@ -2028,7 +2136,8 @@ window.__ModuleLoader__.load({
 
       const rows = nodes.map((node) => {
         const indent = 8 + depthOf(node) * 14;
-        const classes = node.isCurrent ? "ngp-lin-row ngp-lin-row--current" : "ngp-lin-row";
+        const picked = pickMode && pickIds.includes(node.id);
+        const classes = ["ngp-lin-row", node.isCurrent ? "ngp-lin-row--current" : "", picked ? "ngp-lin-row--picked" : ""].filter(Boolean).join(" ");
         return h("button", {
           key: node.id,
           type: "button",
@@ -2036,13 +2145,15 @@ window.__ModuleLoader__.load({
           style: { paddingLeft: indent },
           title: String(node.id),
           "aria-current": node.isCurrent ? "true" : undefined,
+          "aria-pressed": pickMode ? (picked ? "true" : "false") : undefined,
           "data-dsh-ngplus-lineage-node": node.id,
-          onClick: () => openNode(node)
+          "data-dsh-ngplus-lineage-picked": picked ? "1" : undefined,
+          onClick: () => { if (pickMode) togglePick(node); else openNode(node); }
         },
           h("span", { className: "ngp-lin-main" },
             h("span", { className: "ngp-lin-label" }, labelOf(node)),
             h("span", { className: "ngp-lin-meta" }, metaOf(node))),
-          node.isCurrent ? h("span", { className: "ngp-badge ngp-badge--ok" }, T("lineageCurrent")) : null);
+          picked ? h("span", { className: "ngp-badge ngp-badge--ok" }, T("comparePicked")) : (node.isCurrent ? h("span", { className: "ngp-badge ngp-badge--ok" }, T("lineageCurrent")) : null));
       });
 
       const fmtDuration = (ms) => {
@@ -2092,8 +2203,76 @@ window.__ModuleLoader__.load({
         }));
       })();
 
+      const shortId = (id) => `#${String(id).slice(0, 8)}`;
+      const nodeLabel = (id) => {
+        const node = byId.get(id);
+        if (node !== undefined) return labelOf(node);
+        const row = safeCompute(undefined, () => ctx.sessions.list.getSnapshot().byId[id]);
+        if (typeof row?.title === "string" && row.title !== "") return row.title;
+        return T("lineageUntitled");
+      };
+      const cmpBody = (() => {
+        if (cmpError !== "") {
+          return h("div", { className: "ngp-lin-status" },
+            h("span", { className: "ngp-note ngp-note--error" }, T("compareFailed", { message: cmpError })),
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", onClick: () => { if (pickIds.length === 2) void runCompare(pickIds[0], pickIds[1]); } }, T("timelineRetry")));
+        }
+        if (compare === null) return h("div", { className: "ngp-lin-status ngp-arc-muted" }, T("compareLoading"));
+        const left = compare.left ?? { sessionId: pickIds[0] ?? "", turns: [] };
+        const right = compare.right ?? { sessionId: pickIds[1] ?? "", turns: [] };
+        const leftTurns = Array.isArray(left.turns) ? left.turns : [];
+        const rightTurns = Array.isArray(right.turns) ? right.turns : [];
+        const startIdx = compare.identical ? 0 : Math.min(compare.sharedTurns ?? 0, Math.max(leftTurns.length, rightTurns.length));
+        const rowCount = Math.max(leftTurns.length, rightTurns.length) - startIdx;
+        const labelFor = (side, id) => {
+          if (blind) return side === "left" ? T("compareSideA") : T("compareSideB");
+          return `${nodeLabel(id)} · ${shortId(id)}`;
+        };
+        const summaryLine = compare.identical
+          ? T("compareIdentical")
+          : [
+              (compare.sharedTurns ?? 0) > 0 ? T("compareShared", { n: compare.sharedTurns }) : "",
+              compare.divergenceTurn !== null && compare.divergenceTurn !== undefined ? T("compareDiverge", { n: compare.divergenceTurn }) : ""
+            ].filter(Boolean).join(" · ");
+        const turnCell = (side, row, other) => {
+          if (row === undefined) {
+            return h("div", { key: `${side}-${other?.turn ?? "none"}`, className: "ngp-cmp-turn ngp-cmp-turn--empty" }, T("compareEmpty"));
+          }
+          const prompt = typeof row.prompt === "string" ? row.prompt : "";
+          const reply = typeof row.reply === "string" ? row.reply : "";
+          return h("div", { key: `${side}-${row.turn}`, className: "ngp-cmp-turn", "data-dsh-ngplus-compare-turn": String(row.turn) },
+            h("div", { className: "ngp-cmp-tno" }, T("timelineTurn", { n: row.turn })),
+            prompt !== "" ? h("div", { className: "ngp-cmp-prompt", title: prompt }, h("span", { className: "ngp-cmp-tag" }, T("comparePrompt")), prompt.slice(0, 600)) : null,
+            reply !== "" ? h("div", { className: "ngp-cmp-reply", title: reply }, h("span", { className: "ngp-cmp-tag" }, T("compareReply")), reply.slice(0, 1600)) : null,
+            prompt === "" && reply === "" ? h("div", { className: "ngp-arc-muted" }, T("compareEmpty")) : null);
+        };
+        const column = (side, sess, turns) => h("div", { className: "ngp-cmp-col", "data-dsh-ngplus-compare-side": side },
+          h("div", { className: "ngp-cmp-colhead" },
+            h("span", { className: "ngp-cmp-collabel", title: sess.sessionId }, labelFor(side, sess.sessionId))),
+          !blind ? h("button", {
+            type: "button",
+            className: "ngp-tbtn ngp-tbtn--outline ngp-cmp-adopt",
+            disabled: adopting,
+            "data-dsh-ngplus-compare-adopt": side,
+            onClick: () => void adoptBranch(sess.sessionId, side === "left" ? right.sessionId : left.sessionId)
+          }, T("compareAdopt")) : null,
+          h("div", { className: "ngp-cmp-turns" }, Array.from({ length: Math.max(0, rowCount) }, (_, i) => {
+            const row = turns[startIdx + i];
+            const other = (side === "left" ? rightTurns : leftTurns)[startIdx + i];
+            return turnCell(side, row, other);
+          })));
+        return h("div", { className: "ngp-cmp-wrap", "data-dsh-ngplus-compare": blind ? "blind" : "revealed" },
+          h("div", { className: "ngp-cmp-bar" },
+            h("span", { className: "ngp-arc-muted" }, blind ? T("compareBlind") : summaryLine),
+            h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-compare-reveal": "1", onClick: () => setBlind(!blind) }, blind ? T("compareReveal") : T("compareBlindAgain"))),
+          blind ? null : h("div", { className: "ngp-cmp-relation ngp-arc-muted" }, summaryLine),
+          h("div", { className: "ngp-cmp-cols" }, column("left", left, leftTurns), column("right", right, rightTurns)));
+      })();
+
       let body;
-      if (view === "timeline") {
+      if (view === "compare") {
+        body = cmpBody;
+      } else if (view === "timeline") {
         body = tlBody;
       } else if (error !== "") {
         body = h("div", { className: "ngp-lin-status" },
@@ -2119,16 +2298,22 @@ window.__ModuleLoader__.load({
           onClick: toggle
         }, h(LineageIcon)),
         open ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-float", style: { position: "fixed", zIndex: 1000, left: pos !== null ? pos.left : -9999, top: pos !== null ? pos.top : -9999 } },
-          h("div", { className: "ngp-pop ngp-lineage", "data-dsh-ngplus-lineage-panel": "1" },
+          h("div", { className: view === "compare" ? "ngp-pop ngp-lineage ngp-lineage--wide" : "ngp-pop ngp-lineage", "data-dsh-ngplus-lineage-panel": "1", "data-dsh-ngplus-lineage-view": view },
             h("div", { className: "ngp-lin-head" },
-              h("span", { className: "ngp-lin-title" }, h(LineageIcon), T(view === "timeline" ? "timelineTab" : "lineageTitle")),
+              h("span", { className: "ngp-lin-title" }, h(LineageIcon), T(view === "compare" ? "compareTab" : (view === "timeline" ? "timelineTab" : "lineageTitle"))),
               h("span", { className: "ngp-arc-row" },
-                h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-view-toggle": view === "timeline" ? "to-lineage" : "to-timeline", onClick: () => switchView(view === "timeline" ? "lineage" : "timeline") }, T(view === "timeline" ? "lineageTab" : "timelineTab")),
-                h("button", { type: "button", className: "ngp-tbtn", onClick: () => void (view === "timeline" ? loadTimeline() : load()) }, T("lineageRefresh")),
+                view === "compare"
+                  ? h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-compare-back": "1", onClick: () => switchView("lineage") }, T("compareBack"))
+                  : h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-view-toggle": view === "timeline" ? "to-lineage" : "to-timeline", onClick: () => switchView(view === "timeline" ? "lineage" : "timeline") }, T(view === "timeline" ? "lineageTab" : "timelineTab")),
+                view === "lineage" && nodes.length > 1 ? h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-compare-pick": pickMode ? "off" : "on", onClick: () => { setPickMode(!pickMode); setPickIds([]); setNote(""); } }, pickMode ? T("compareCancelPick") : T("comparePick")) : null,
+                h("button", { type: "button", className: "ngp-tbtn", onClick: () => void (view === "timeline" ? loadTimeline() : (view === "compare" ? (pickIds.length === 2 && runCompare(pickIds[0], pickIds[1])) : load())) }, T("lineageRefresh")),
                 h("button", { type: "button", className: "ngp-tbtn", "aria-label": T("cancel"), onClick: () => { setOpen(false); setNote(""); } }, T("cancel")))),
             body,
             note !== "" ? h("div", { className: "ngp-note ngp-note--error" }, note) : null,
-            view === "lineage" && nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null))
+            view === "lineage" && pickMode ? h("div", { className: "ngp-lin-foot ngp-cmp-foot" },
+              h("span", { className: "ngp-arc-muted" }, T("comparePickHint")),
+              h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: pickIds.length !== 2, "data-dsh-ngplus-compare-start": "1", onClick: startCompare }, T("compareStart", { n: pickIds.length }))) : null,
+            view === "lineage" && !pickMode && nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null))
         : null);
     }
 
@@ -2309,6 +2494,24 @@ window.__ModuleLoader__.load({
             ".ngp-tl-extra{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);font-variant-numeric:tabular-nums}",
             ".ngp-tl-files{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-2)}",
             ".ngp-tl-marks{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-lineage--wide{width:760px;max-width:calc(100vw - 24px)}",
+            ".ngp-lin-row--picked{border-color:var(--ngp-accent);background:var(--ngp-accent-soft)}",
+            ".ngp-cmp-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}",
+            ".ngp-cmp-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--ngp-fs-xs)}",
+            ".ngp-cmp-relation{font-size:var(--ngp-fs-xs)}",
+            ".ngp-cmp-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;min-width:0}",
+            ".ngp-cmp-col{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-md);padding:8px}",
+            ".ngp-cmp-colhead{display:flex;align-items:center;gap:6px;min-width:0}",
+            ".ngp-cmp-collabel{font-size:var(--ngp-fs-sm);font-weight:600;color:var(--ngp-txt-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-cmp-adopt{align-self:flex-start}",
+            ".ngp-cmp-turns{display:flex;flex-direction:column;gap:8px;min-width:0}",
+            ".ngp-cmp-turn{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);min-width:0;font-size:var(--ngp-fs-xs)}",
+            ".ngp-cmp-turn--empty{color:var(--ngp-txt-3);font-style:italic}",
+            ".ngp-cmp-tno{color:var(--ngp-txt-3)}",
+            ".ngp-cmp-prompt,.ngp-cmp-reply{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ngp-txt-1);max-height:140px;overflow:auto}",
+            ".ngp-cmp-reply{color:var(--ngp-txt-2)}",
+            ".ngp-cmp-tag{display:inline-block;margin-right:4px;color:var(--ngp-txt-3);font-weight:600}",
+            ".ngp-cmp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}",
             ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
             ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
             ".ngp-lin-list{display:flex;flex-direction:column;gap:2px}",

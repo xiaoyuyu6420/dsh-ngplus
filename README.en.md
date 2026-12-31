@@ -4,7 +4,9 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-0.3.1 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
+0.4.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
+
+0.4.0 adds branch compare & pick: open the "NG+ graph" panel in the session header, click "Compare two branches", tick two related branches and read their per-turn prompts and replies side by side from the divergence turn on. Blind mode hides which branch is which until you reveal it; then "Adopt as main branch" switches to one and archives the other (no merging, no deleting). Conversation text only — files and pages are not compared.
 
 0.3.1 is a stability patch: relative paths in checkpoints and archives are normalised to `/` (legacy Windows backslash checkpoints are normalised on read and still restore into subdirectories); unreferenced blobs older than one hour are garbage-collected at startup; archive create/delete are serialised so concurrent backups cannot prune each other's retention; single-session restore stages files in a temp directory and swaps it in atomically; DSH 0.4.1-alpha.1 is contract-tested and declared in `engines.dsh`.
 
@@ -42,7 +44,7 @@ For whole-machine migration that includes DSH sessions, settings and skills, [ds
 
 Relationship to the older plugins: [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) and [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) stay independent and are not replaced or overwritten. NG+ archive is scoped to NG+ own data plus optional DSH sessions/settings/skills snapshots; keep dsh-backup for full-machine migration.
 
-Targets DSH 0.3.x, 0.4.0-rc.x and 0.4.1-alpha.1. All gates were re-run for 0.3.1 on DSH 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1, see Verification below. Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md), [0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md).
+Targets DSH 0.3.x, 0.4.0-rc.x and 0.4.1-alpha.1. All gates were re-run for 0.4.0 on DSH 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1, see Verification below. Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md), [0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md).
 
 ## Screenshots
 
@@ -84,17 +86,17 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.3.1.tgz` from v0.3.1 on).
+The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.4.0.tgz` from v0.3.1 on).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.3.1.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.4.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.3.1.tgz                   # pinned version
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.4.0.tgz                   # pinned version
 # once it is on npm: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus
 ```
 
@@ -119,14 +121,14 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Verification
 
-0.3.1 re-ran every gate on DSH 0.3.0-rc.5 (macOS arm64 desktop), 0.4.0-rc.2 and 0.4.1-alpha.1 (npm CLI, isolated installs). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
+0.4.0 re-ran every gate on DSH 0.3.0-rc.5 (macOS arm64 desktop), 0.4.0-rc.2 and 0.4.1-alpha.1 (npm CLI, isolated installs). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
 
 | Test | Command | Result |
 |---|---|---|
 | ZIP adversarial unit tests | `node scripts/test-zip.mjs --strict` | 27/27 (traversal matrix, symlink/device/FIFO/socket entries, data descriptor, ZIP64 extra, local/central mismatch, CRC tamper, bomb caps, truncation) |
-| Host unit tests | `node scripts/test-host.mjs --strict` | 58/58 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, governance + recycle bin, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, import manifest checks, timeline readings, scheduled backup anchor/catch-up/backoff/settings, rescue script, path normalisation + legacy Windows checkpoint, orphan blob GC, serialised archive writes, atomic session restore) |
+| Host unit tests | `node scripts/test-host.mjs --strict` | 59/59 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, governance + recycle bin, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, import manifest checks, timeline readings, scheduled backup anchor/catch-up/backoff/settings, rescue script, path normalisation + legacy Windows checkpoint, orphan blob GC, serialised archive writes, atomic session restore, branch compare transcript/prefix/divergence/relation) |
 | Real-host boot smoke | `node scripts/e2e-host.mjs` | 20/20 (isolated DSH_HOME, tarball install, boot, client bundle, API 401/405/404, archive create/list/verify/drill/delete) |
-| Two real turns | `node scripts/e2e-turn.mjs` | 44/44 on 0.3.0-rc.5, 42/42 on 0.4.0-rc.2 and 0.4.1-alpha.1 (isolated home plus a local fake model endpoint; two real turns, checkpoints and restore, branch map, diff preview, archive governance and per-turn readings; two governance-delete assertions are skipped on 0.4 by design because of the active write handle; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
+| Two real turns | `node scripts/e2e-turn.mjs` | 47/47 on 0.3.0-rc.5, 45/45 on 0.4.0-rc.2 and 0.4.1-alpha.1 (isolated home plus a local fake model endpoint; two real turns, checkpoints and restore, branch map, branch compare, diff preview, archive governance and per-turn readings; two governance-delete assertions are skipped on 0.4 by design because of the active write handle; see [docs/e2e-turn.md](docs/e2e-turn.md)) |
 | Archive end-to-end | `node scripts/e2e-archive.mjs` | 53/53 (backup, browse, verify, tamper detection, drill, single-session restore with overwrite refusal, delete, module switch, retention pruning, co-install detection, unauthenticated transfer rejection, garbage/bad-manifest/device-entry imports; see [docs/e2e-archive.md](docs/e2e-archive.md)) |
 | Client static check | `node scripts/check-client-static.mjs --strict` | PASS (`ctx.<service>` access matches the `inject` declaration; the bundle loads and applies in a sandbox) |
 | Runtime contract check | `node scripts/check-runtime-contract.mjs` | 20/20 (`DSH_ASAR` may point at any host asar; run this first after upgrading DSH, see [docs/runtime-contract.md](docs/runtime-contract.md)) |
@@ -173,6 +175,7 @@ Where NG+ stands apart:
 - **One line**: rewind + branch graph + archive governance + archive/ZIP transfer + scheduled backups + offline rescue in one plugin, zero runtime dependencies.
 - **Look before restoring**: the confirm bar shows "will restore N files, delete M", the file list and a line diff for text files; binaries and oversized files only report a size change.
 - **Turn readings**: per-turn input/output tokens, duration and changed files; no price table, no cost display, and "not reported" when the host/model gives no usage.
+- **Branch compare**: two branches from the same fork side by side, blind by default, reveal then adopt one and archive the other.
 
 What NG+ does not claim: backups cover DSH sessions/settings/skills and NG+ own data, with no encryption, no cross-plugin archive compatibility (it does not read dsh-backup archives) and no whole-store rollback.
 

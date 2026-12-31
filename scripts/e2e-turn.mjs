@@ -684,6 +684,34 @@ async function main() {
     try { await pluginApi("lineageRecord", { childSessionId: sessionId, parentSessionId: forkChildId }); }
     catch (error) { cycleStatus = Number(/HTTP (\d+)/.exec(error.message)?.[1] ?? 0); }
     check("E8 反向成环被 400 拒绝", cycleStatus === 400, `HTTP ${cycleStatus}`);
+
+    // 0.4.0：分支对比（父会话两轮 vs fork 子会话继承的一轮）
+    try {
+      const cmp = await pluginApi("compareSessions", { leftSessionId: sessionId, rightSessionId: forkChildId });
+      const lTurns = cmp?.left?.turns ?? [];
+      const rTurns = cmp?.right?.turns ?? [];
+      check(
+        "E9 compareSessions(父 vs 子)：左侧两轮含两条真实提问与回答，右侧继承首轮提问一致",
+        lTurns.length === 2
+          && typeof lTurns[0].prompt === "string" && lTurns[0].prompt.includes("请只回复一句确认")
+          && typeof lTurns[1].prompt === "string" && lTurns[1].prompt.includes("再确认一次")
+          && typeof lTurns[0].reply === "string" && lTurns[0].reply.trim() !== ""
+          && rTurns.length >= 1 && rTurns[0].prompt === lTurns[0].prompt
+          && cmp.sharedTurns >= 1 && cmp.relation?.kind === "left-parent" && cmp.relation?.atSeq === atSeqTurn1,
+        JSON.stringify({ l: lTurns.map((t) => ({ p: t.prompt.slice(0, 12), r: t.reply.slice(0, 12) })), r: rTurns.length, shared: cmp?.sharedTurns, diverge: cmp?.divergenceTurn, rel: cmp?.relation }).slice(0, 400),
+      );
+      check(
+        "E10 compareSessions：父会话多出的第二轮被标为分叉轮，identical=false",
+        cmp.identical === false && cmp.divergenceTurn === 2,
+        `identical=${cmp?.identical} divergenceTurn=${cmp?.divergenceTurn} shared=${cmp?.sharedTurns}`,
+      );
+      let cmpErr = "";
+      try { await pluginApi("compareSessions", { leftSessionId: sessionId, rightSessionId: sessionId }); }
+      catch (error) { cmpErr = error.message; }
+      check("E11 compareSessions 同一条会话对比被 400 拒绝", /HTTP 400/.test(cmpErr), cmpErr.slice(0, 120));
+    } catch (error) {
+      warn("compareSessions 调用失败（E9-E11）", error.message);
+    }
   }
 
   // ---------- F：0.3.0 M8 回退前文件 diff 预览（真机 preview API，只读） ----------

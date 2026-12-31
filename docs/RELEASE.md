@@ -3,13 +3,13 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.3.1）
+## 1. 渠道一览（0.4.0）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.3.1 已产出 `dsh-ngplus-0.3.1.tgz`（v0.3.0 同仓库历史） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | ⛔ 未发布，等命名/方向最终确认 | 需要本仓库 `NPM_TOKEN` secret；有效 token 在用户手里（dsh-backup 仓库那份 12-07 更新过、12-29 验证有效） |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
@@ -20,7 +20,7 @@
 ```sh
 node --check index.js && node --check client.js
 node scripts/test-zip.mjs --strict           # 27 条 ZIP 对抗单测
-node scripts/test-host.mjs --strict          # 58 条 host 单测
+node scripts/test-host.mjs --strict          # 59 条 host 单测
 node scripts/check-client-static.mjs --strict # client 静态守卫
 ```
 
@@ -37,17 +37,25 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-turn.mjs
 DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 ```
 
-0.3.1 在三个宿主上重跑全部门禁：ZIP 单测 27/27、host 单测 58/58、client 静态 PASS、契约 20/20（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）、host e2e 20/20、真实轮次 e2e 44/44（0.3.0-rc.5）/42/42（0.4.0-rc.2、0.4.1-alpha.1，G 段删除链路按 0.4 写句柄设计跳过 2 项）、存档 e2e 53/53。详见 `docs/e2e-archive.md`、`docs/0.3.1-hardening.md`、`docs/compat-041.md`。
+0.4.0 在三个宿主上重跑全部门禁：ZIP 单测 27/27、host 单测 59/59、client 静态 PASS、契约 20/20（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）、host e2e 20/20、真实轮次 e2e 47/47（0.3.0-rc.5）/45/45（0.4.0-rc.2、0.4.1-alpha.1，G 段删除链路按 0.4 写句柄设计跳过 2 项）、存档 e2e 53/53。详见 `docs/e2e-archive.md`、`docs/0.3.1-hardening.md`、`docs/compat-041.md`、`docs/m0.4-branch-compare.md`。
 引擎的宿主契约复核历史见 compat-rc5 / compat-022 / compat-030 / compat-040 四份文档。
 
 ## 3. npm 发布前置
 
 1. 名字已定：「二周目 NG+」(`dsh-ngplus`)。npm 包名一发基本定死。
 2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-ngplus`。
-3. `gh workflow run publish.yml --ref v0.3.1`（或重推 tag）。
+3. `gh workflow run publish.yml --ref v0.4.0`（或重推 tag）。
    publish.yml 对 E404/E403/EOTP 只发 warning 放行，其它错误照常失败。
 
 ## 4. 发版记录
+
+### 0.4.0（2026-12-31）
+
+分支对比择优：
+- 宿主 API `compareSessions`：两条会话逐轮提问/回答文本、共同前缀 `sharedTurns`、`divergenceTurn`、`identical`、lineage `relation`；只读、有上限、错误校验（同 id / 非法 id 400）。
+- 客户端图谱面板：选择两条分支 → 分支对比视图（默认盲选，揭晓后显示标题+id，采用一条作主线并把另一条归档）；23 个 compare* 文案键四处同步。
+- 测试：host 单测 58 → 59；e2e-turn +E9–E11（47/45）；文档 `docs/m0.4-branch-compare.md`、README/README.en/PLAN 同步。
+- 门禁：ZIP 27/27、host 59/59、client 静态 PASS、契约 20/20、host e2e 20/20、e2e-turn 47/47（0.3）/45/45（0.4、0.4.1）、e2e-archive 53/53。
 
 ### 0.3.1（2026-12-31）
 

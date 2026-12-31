@@ -87,11 +87,11 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh \
 | 宿主 CLI | `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` | `/tmp/dsh040-install/node_modules/.bin/dsh` |
 | `node --check index.js && node --check client.js` | OK | OK |
 | `test-zip.mjs --strict`（ZIP 对抗单测，离线） | 27/27 | 27/27 |
-| `test-host.mjs --strict`（mock 单测，离线） | 58/58 | 58/58 |
+| `test-host.mjs --strict`（mock 单测，离线） | 59/59 | 59/59 |
 | `check-client-static.mjs --strict`（离线） | PASS（FAIL=0 WARN=0） | PASS（FAIL=0 WARN=0） |
 | `check-runtime-contract.mjs`（默认 asar / `--checkout`） | 20/20 | 20/20 |
 | `e2e-host.mjs`（boot / bundle / 鉴权） | 20/20 | 20/20 |
-| `e2e-turn.mjs`（真实两轮 → 检查点 → restore → 分叉映射 → diff 预览 → 归档治理 → 轮次读数） | 44/44 | 42/42 |
+| `e2e-turn.mjs`（真实两轮 → 检查点 → restore → 分叉映射 → 分支对比 → diff 预览 → 归档治理 → 轮次读数） | 47/47 | 45/45 |
 | **`e2e-archive.mjs`（本文，存档闭环 / 开关 / 保留份数 / 同装 / ZIP 导出导入对抗）** | **53/53** | **53/53** |
 
 e2e-archive 单次运行约 8s（host1 `real 8.2s`），未超 90s 预算；临时 home / pack 目录结束即删，无残留。

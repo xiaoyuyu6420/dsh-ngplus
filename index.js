@@ -1340,6 +1340,76 @@ function optionalBoolean(payload, key) {
   return value;
 }
 
+// ---- 0.4.0 分支对比：从会话事件里提取逐轮「提问 / 回答」文本（只读、有上限） ----
+const COMPARE_MAX_TURNS = 120;
+const COMPARE_MAX_CHARS = 4000;
+function messageTextOf(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts = [];
+  for (const block of content) {
+    if (block !== null && typeof block === "object" && block.type === "text" && typeof block.text === "string") parts.push(block.text);
+  }
+  return parts.join("\n");
+}
+function clampText(text, max = COMPARE_MAX_CHARS) {
+  const trimmed = String(text ?? "").replace(/\r\n/g, "\n").trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
+}
+/** 逐轮提取提问与最终回答；没有 turn/start 归属的消息按当前轮归并。 */
+function transcriptOf(events) {
+  const turns = new Map();
+  const ensure = (n) => {
+    if (!turns.has(n)) turns.set(n, { turn: n, startSeq: null, endSeq: null, prompt: "", reply: "", promptSeq: null, replySeq: null, assistantSteps: 0, interrupted: false });
+    return turns.get(n);
+  };
+  let current = null;
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (ev === null || typeof ev !== "object") continue;
+    const data = ev.data ?? {};
+    if (ev.type === "turn/start" && Number.isInteger(data.turn)) {
+      current = ensure(data.turn);
+      if (Number.isInteger(ev.seq)) current.startSeq = ev.seq;
+    } else if (ev.type === "turn/end" && Number.isInteger(data.turn)) {
+      const row = ensure(data.turn);
+      if (Number.isInteger(ev.seq)) row.endSeq = ev.seq;
+      if (current !== null && current.turn === data.turn) current = null;
+    } else if (ev.type === "user/message") {
+      const turnNo = Number.isInteger(data.turn) ? data.turn : current?.turn;
+      if (!Number.isInteger(turnNo)) continue;
+      const text = messageTextOf(data.content);
+      if (text.trim() === "") continue;
+      const row = ensure(turnNo);
+      // 优先取直接人类输入（source.kind === "user"），没有就退回第一条非空 user/message
+      const direct = data.source?.kind === "user";
+      if (row.prompt === "" || (direct && row.promptSource !== "user")) {
+        row.prompt = clampText(text);
+        row.promptSource = direct ? "user" : (row.promptSource ?? "other");
+        if (Number.isInteger(ev.seq)) row.promptSeq = ev.seq;
+      }
+    } else if (ev.type === "assistant/message") {
+      const turnNo = Number.isInteger(data.turn) ? data.turn : current?.turn;
+      if (!Number.isInteger(turnNo)) continue;
+      const row = ensure(turnNo);
+      row.assistantSteps += 1;
+      if (data.interrupted === true) row.interrupted = true;
+      const text = messageTextOf(data.message?.content);
+      if (text.trim() !== "") {
+        row.reply = clampText(text);
+        if (Number.isInteger(ev.seq)) row.replySeq = ev.seq;
+      }
+    }
+  }
+  const rows = [...turns.values()]
+    .filter((row) => row.prompt !== "" || row.reply !== "")
+    .sort((a, b) => a.turn - b.turn)
+    .map(({ promptSource: _promptSource, ...row }) => row);
+  if (rows.length > COMPARE_MAX_TURNS) {
+    return { turns: rows.slice(-COMPARE_MAX_TURNS), truncated: true };
+  }
+  return { turns: rows, truncated: false };
+}
+
 function apply(ctx) {
   const stores = new Map();
   const chains = new Map();
@@ -2153,6 +2223,45 @@ function apply(ctx) {
         try { await rm(join(recycleRoot(), entry.name), { recursive: true, force: true }); removed += 1; } catch {}
       }
       return { removed };
+    },
+    // ---- 0.4.0 分支对比：两条会话逐轮「提问 / 回答」并排对齐，标出共同前缀与分叉轮 ----
+    async compareSessions(payload) {
+      const leftId = requireString(payload, "leftSessionId");
+      const rightId = requireString(payload, "rightSessionId");
+      for (const id of [leftId, rightId]) {
+        if (!isSafeStorageSegment(id)) throw new BadRequestError("会话 ID 不合法");
+      }
+      if (leftId === rightId) throw new BadRequestError("请选择两条不同的会话再对比");
+      const readTranscript = async (id) => {
+        let events;
+        try { events = await eventsOf(id); }
+        catch (error) { throw new BadRequestError(`读不到会话 ${id.slice(0, 24)} 的记录：${String(error?.message ?? error).slice(0, 120)}`); }
+        return transcriptOf(events);
+      };
+      const [left, right] = await Promise.all([readTranscript(leftId), readTranscript(rightId)]);
+      const l = left.turns;
+      const r = right.turns;
+      let diffIndex = 0;
+      while (diffIndex < l.length && diffIndex < r.length && l[diffIndex].prompt === r[diffIndex].prompt && l[diffIndex].prompt !== "") diffIndex += 1;
+      const identical = diffIndex === l.length && diffIndex === r.length;
+      const divergenceTurn = identical ? null : (l[diffIndex]?.turn ?? r[diffIndex]?.turn ?? null);
+      // 关系（来自 lineage.json）：仅标注，不影响对比
+      let relation = null;
+      try {
+        const data = await readLineage();
+        const lr = data.edges.find((edge) => edge.child === rightId && edge.parent === leftId);
+        const rl = data.edges.find((edge) => edge.child === leftId && edge.parent === rightId);
+        if (lr !== undefined) relation = { kind: "left-parent", atSeq: lr.atSeq ?? null };
+        else if (rl !== undefined) relation = { kind: "right-parent", atSeq: rl.atSeq ?? null };
+      } catch {}
+      return {
+        left: { sessionId: leftId, turns: l, truncated: left.truncated },
+        right: { sessionId: rightId, turns: r, truncated: right.truncated },
+        sharedTurns: diffIndex,
+        divergenceTurn,
+        identical,
+        relation
+      };
     },
     // ---- 0.3.0 M7：时间线逐轮读数（只给 token / 耗时 / 改动文件；不算花费、不读价表） ----
     // events 给轮次窗口与 token usage（assistant/message.data.usage，可多步累加）；检查点快照给每轮改动文件。
