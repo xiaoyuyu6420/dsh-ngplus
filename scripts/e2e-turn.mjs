@@ -29,7 +29,7 @@
  * 退出码：0 = A1–A5 全部通过（或环境性 SKIP）；1 = 真实断言失败 / 致命错误。
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "./e2e-exec.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -467,7 +467,9 @@ async function main() {
   console.log(`[e2e-turn] tarball=${tarball}`);
 
   console.log("[e2e-turn] dsh plugin --profile web add <tarball> ...");
-  const add = run(cli.bin, ["plugin", "--profile", "web", "add", tarball], { env: isolatedEnv(), cwd: path.dirname(home) });
+  const upgradeTarball = process.env.NGPLUS_TEST_UPGRADE_TARBALL;
+  if (upgradeTarball && (process.env.NGPLUS_TEST_REWIND_TARBALL || process.env.NGPLUS_TEST_BACKUP_TARBALL)) throw new Error("upgrade test must start with solo NG+");
+  const add = run(cli.bin, ["plugin", "--profile", "web", "add", upgradeTarball ? path.resolve(upgradeTarball) : tarball], { env: isolatedEnv(), cwd: path.dirname(home) });
   const addOutput = `${add.stdout}\n${add.stderr}`;
   if (!add.ok) {
     console.error(`[e2e-turn] plugin add 输出:\n${tail(addOutput, 30)}`);
@@ -500,6 +502,69 @@ async function main() {
   const boot = await waitBoot(base);
   cookie = boot.cookie;
   check("dsh web 在隔离 home 就绪（拿到鉴权 cookie）", boot.response.ok && (boot.token === "" || cookie !== ""), `HTTP ${boot.response.status} token=${boot.token === "" ? "none" : "yes"} cookie=${cookie === "" ? "none" : "set"}`);
+
+  if (upgradeTarball) {
+    // Real installed previous package creates the data; do not fabricate its
+    // format or replace any user profile. Upgrade via the normal CLI in place.
+    const installedPkg = path.join(path.dirname(installedIndex), "package.json");
+    const originalVersion = JSON.parse(fs.readFileSync(installedPkg, "utf8")).version;
+    const targetVersion = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf8")).version;
+    check("旧包实际已安装，版本与候选不同", originalVersion !== targetVersion, `${originalVersion} -> ${targetVersion}`);
+    const root = path.join(home, "storages", "dsh-ngplus");
+    fs.mkdirSync(root, { recursive: true });
+    const configPath = path.join(root, "config.json");
+    const oldConfig = { archive: true, gitAutoCommit: false, autoBackupEnabled: false, maxArchives: 7, upgradeSentinel: "retain-v1" };
+    fs.writeFileSync(configPath, JSON.stringify(oldConfig));
+    const sessionId = `upgrade-${crypto.randomUUID()}`;
+    await rpc("session/create", { request: { cwd: workspace, sessionId } });
+    const prompt = await rpc("session/prompt", { request: { requestId: crypto.randomUUID(), sessionId, mode: "queue", content: [{ type: "text", text: "升级前的真实会话，只回复确认。" }] } });
+    check("旧包收到真实会话", prompt.accepted === true);
+    const first = await waitForTurnCheckpoint(sessionId, 1);
+    check("旧包生成真实历史检查点", first.checkpoint.turn === 1 && fs.existsSync(path.join(root, sessionId, "baseline.json")));
+    const fork = await rpc("session/fork", { request: { sessionId, atSeq: first.checkpoint.endSeq } });
+    const edge = await pluginApi("lineageRecord", { childSessionId: fork.sessionId, parentSessionId: sessionId, atSeq: first.checkpoint.endSeq, summary: "升级前分叉" });
+    check("旧包生成真实分叉关系", edge.edge?.parent === sessionId && edge.edge?.child === fork.sessionId);
+    const archive = await pluginApi("archiveCreate", { label: "升级前存档" });
+    check("旧包生成并校验真实存档", typeof archive.id === "string" && (await pluginApi("archiveVerify", { id: archive.id })).ok === true);
+    await stopBoot(bootPort);
+    const snapshot = (dir, prefix = "") => Object.fromEntries(fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      const rel = prefix + entry.name;
+      return entry.isDirectory() ? Object.entries(snapshot(full, rel + "/")) : entry.isFile() ? [[rel, sha256(fs.readFileSync(full))]] : [];
+    }));
+    const before = snapshot(root);
+    check("升级前数据快照包含配置、分叉、检查点与存档清单", Object.hasOwn(before, "config.json") && Object.hasOwn(before, "lineage.json") && Object.hasOwn(before, sessionId + "/turn-1.json") && Object.hasOwn(before, "archives/" + archive.id + "/manifest.json"));
+    const update = run(cli.bin, ["plugin", "--profile", "web", "add", tarball], { env: isolatedEnv(), cwd: path.dirname(home) });
+    if (!update.ok) throw new Error("升级安装失败：" + tail(update.stdout + update.stderr, 30));
+    check("正常 CLI 就地安装候选成功", JSON.parse(fs.readFileSync(installedPkg, "utf8")).version === targetVersion);
+    bootPort = await freePort();
+    startBoot(cli.bin, bootPort);
+    const ready = await waitBoot(`http://127.0.0.1:${bootPort}`);
+    cookie = ready.cookie;
+    const list = await pluginApi("checkpoints", { sessionId });
+    const after = snapshot(root);
+    const changed = Object.keys(before).filter((name) => after[name] !== before[name]);
+    check("升级并重启后旧插件数据逐字节一致", changed.length === 0, JSON.stringify(changed));
+    check("旧检查点仍可读取", list.tracking === true && list.checkpoints?.some((cp) => cp.turn === 1 && cp.endSeq === first.checkpoint.endSeq));
+    check("旧配置完整保留", JSON.stringify(JSON.parse(fs.readFileSync(configPath, "utf8"))) === JSON.stringify(oldConfig));
+    const graph = await pluginApi("lineageTree", { sessionId: fork.sessionId });
+    check("旧分叉图谱仍可读取", graph.nodes?.some((node) => node.id === sessionId) && graph.nodes?.some((node) => node.id === fork.sessionId));
+    const verify = await pluginApi("archiveVerify", { id: archive.id });
+    const drill = await pluginApi("archiveDrill", { id: archive.id });
+    check("旧存档通过新包校验和隔离演练", verify.ok === true && drill.ok === true && drill.verified === drill.files, JSON.stringify({ verify, drill }).slice(0, 400));
+    fs.writeFileSync(path.join(workspace, "A.txt"), "升级后脏数据");
+    const restore = await pluginApi("restore", { sessionId, atSeq: first.checkpoint.endSeq });
+    check("新包真正还原旧包创建的工作区检查点", restore.mode === "turn" && fs.readFileSync(path.join(workspace, "A.txt"), "utf8") === CONTENT.initial);
+    const history = await pluginApi("inputHistory", { sessionId });
+    check("升级后从旧会话日志读取输入历史", history.items?.includes("升级前的真实会话，只回复确认。"));
+    const next = await rpc("session/prompt", { request: { requestId: crypto.randomUUID(), sessionId, mode: "queue", content: [{ type: "text", text: "升级后继续同一会话。" }] } });
+    check("升级后原会话可以继续", next.accepted === true);
+    const second = await waitForTurnCheckpoint(sessionId, 2);
+    check("新旧检查点在原会话中连续", second.value.checkpoints?.some((cp) => cp.turn === 1) && second.checkpoint.turn === 2);
+    const failed = results.filter((item) => !item.ok);
+    console.log(`\n[e2e-upgrade ${originalVersion} -> ${targetVersion}] 结果: ${results.length-failed.length}/${results.length} 通过；保留旧文件 ${Object.keys(before).length} 个`);
+    return failed.length === 0 ? 0 : 1;
+  }
 
   // ---------- 4. 真实两轮 ----------
   const sessionId = `e2e-turn-${crypto.randomUUID()}`;

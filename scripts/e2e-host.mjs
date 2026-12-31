@@ -17,7 +17,7 @@
  * 退出码：0 = 全部断言通过（或环境性 SKIP）；1 = 真实断言失败/致命错误。
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "./e2e-exec.mjs";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";

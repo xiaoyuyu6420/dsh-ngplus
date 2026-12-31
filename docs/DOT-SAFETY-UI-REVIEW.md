@@ -52,3 +52,23 @@ Backup 候选为 macOS 本地工作目录的只读打包快照，非已发布 0.
 - 同装检测延迟至首个会话事件或请求，优先使用宿主只读 `pluginInventory.list()`；缺少清单时使用当前 profile 已启动 bundle，再回退旧宿主的保守安装检查。既不修改宿主，也不新增依赖。
 - 使用 RC2 真宿主及实际打包候选，通过 `NGPLUS_TEST_REWIND_TARBALL=/path/to/rewind.tgz NGPLUS_TEST_PROFILE_LIFECYCLE=1 node scripts/e2e-turn.mjs --fail-on-skip` 验证 43/43。A profile 同装、B profile 只装 NG+、A 中禁用/重新启用 bundle、单独停用/恢复插件条目后重启，均确认活动清单、客户端模块装载、能力、发送消息和唯一检查点写入者正确。
 - 同次回归：Host 70/70；RC2 和 alpha.1 单插件真实轮次分别 46/46，RC2 + Backup 0.16.0 本地候选 51/51，实际生成并验证备份。未验证不重启的热切换、其他第三方插件及其他系统。
+
+### 发版候选 0.6.1 验收（2027-01-01）
+
+本次只提高验收覆盖率并准备修复版版本号；生产宿主交互代码与 c3b5d86 相同。使用实际 GitHub Release 原包（0.5.0 / 0.6.0），在临时 HOME、DSH_HOME、工作区中产生真正的旧版本会话、检查点、分叉和存档，再正常 CLI 安装 0.6.1，重启并验收。旧文件 11 个逐字节一致；继续原会话、实际回退文件、读取历史、验证并演练旧存档均通过。没有操作用户真实资料。
+
+| 系统 / DSH 宿主 | 实测 |
+|---|---|
+| macOS arm64 / 0.3.0-rc.5 | Host 21/21，真实轮次 48/48，存档 53/53 |
+| macOS arm64 / 0.4.0-rc.2 | 0.6.0 → 0.6.1 和 0.5.0 → 0.6.1 各 18/18 |
+| macOS arm64 / 0.4.1-alpha.1 | 0.5.0 → 0.6.1 18/18 |
+| Linux / 0.3.0-rc.5 | Host 21/21、真实轮次 48/48、存档 53/53、0.6.0 升级 18/18 |
+| Linux / 0.4.0-rc.2 | Host 21/21、真实轮次 46/46（宿主持有写句柄时安全拒绝删除，未完成真实删除/恢复两项）、存档 53/53、真实 Rewind 0.3.9 共存 43/43、直接 JS CLI 升级 18/18 |
+| Linux / Node 24.24.0 | Host 单测 70/70、ZIP 27/27、Doctor 14/14，客户端静态门禁 PASS |
+| Windows | **未验证**，当前设备离线；已准备 GitHub Actions 跨系统 Node 20/22 单测及 Node 24 真宿主（RC5/RC2）验收矩阵，尚未实际触发远端 CI |
+
+此前 Mac RC2 与本地 Backup 0.16.0 候选实际备份 51/51、Rewind 43/43 和 alpha.1 单独 46/46 仍有效（0.6.1 候选仅修改包版本、测试、CI 和文档）。存档套件 C1 原来伪造仅依赖声明并期待退让，这是旧规则；修正为负控必须不退让，实际启停与唯一检查点写入者由真同装 E2E 检验，未取消任何真实门禁。CI 使用 JS CLI 入口避免 Windows 的 .cmd shell shim；已在 Linux 用相同入口实际升级通过，Windows 结果仍需实测。
+
+复现升级：设 `NGPLUS_TEST_UPGRADE_TARBALL=/path/to/dsh-ngplus-0.6.0.tgz` 并运行 `node scripts/e2e-turn.mjs --fail-on-skip`；使用公开 Release 原包 SHA256：`743c066faee164d7491a32e92459a21e4282cc4ea43f0abbe3da54b0c85ee8b3`。Windows CI 尚未运行，先推测试分支开 PR 跑全矩阵，不打 tag 或发布，绿灯后再合并发版。
+
+分发状态：公开 GitHub v0.6.0 包已下载并核验；npm registry 对 `@xiaoyuyu6420/dsh-ngplus@0.6.0` 返回 E404，不能把 GitHub Release 成功当成 npm 成功。0.6.1 尚未推送、打 tag 或发布。

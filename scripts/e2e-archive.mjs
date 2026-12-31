@@ -14,7 +14,7 @@
  *   B. 模块开关：config archive=false 时 create/drill/restoreSession 被拒（400）；
  *      setArchiveEnabled 打开后可重建，且不丢 config.json 里的其它键。
  *   C. 保留份数 + 同装检测：maxArchives=2 建 3 份，最旧被剪掉且返回 pruned；
- *      profile package.json 同时列 dsh-rewind 与 dsh-ngplus 时 status 报告同装退让。
+ *      profile 仅声明 Rewind 依赖（未启用）时，NG+ 不误退让；实际同装由 e2e-turn 生命周期覆盖。
  *
  * 零依赖（Node 内置 fetch / fs / net），不使用真实凭据。
  *
@@ -27,7 +27,7 @@
  * 退出码：0 = 全部断言通过（或环境性 SKIP）；1 = 真实断言失败/致命错误。
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "./e2e-exec.mjs";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -590,8 +590,8 @@ async function main() {
   writeConfig(homeC, { maxArchives: 2 });
   await installPlugin(homeC);
 
-  // 同装检测：在隔离 profile 的 package.json 里同时列 rewind（仅 dependencies，
-  // 不进 bundles，避免宿主尝试加载一个并未安装的 rewind 客户端 bundle）。
+  // 仅声明依赖不代表插件启用；保留这个负控，实际启用/停用由 e2e-turn 验证。
+  // 不进入 bundles，也不安装任何 Rewind 客户端 bundle。
   const profilePkgPath = path.join(homeC, "profiles", "web", "package.json");
   const profilePkg = JSON.parse(fs.readFileSync(profilePkgPath, "utf8"));
   profilePkg.dependencies = { ...(profilePkg.dependencies ?? {}), [REWIND_NAME]: "0.3.9" };
@@ -602,9 +602,8 @@ async function main() {
 
   const stC = await pluginApi(C.base, C.cookie, "status", {});
   check(
-    "C1 同装检测：status.coinstalled 报告 rewind=true、profile=web",
-    stC.status === 200 && stC.json?.value?.coinstalled?.rewind === true
-      && stC.json.value.coinstalled?.profile === "web",
+    "C1 同装检测负控：仅依赖声明、未启用 Rewind 不阻止 NG+",
+    stC.status === 200 && stC.json?.value?.coinstalled?.rewind === false,
     `HTTP ${stC.status} body=${stC.text.slice(0, 240)}`,
   );
 

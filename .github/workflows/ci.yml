@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -11,12 +12,13 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # engines 声称 node >=20,就实测 20 与 22。
+        # engines 声称 node >=20,就实测 20 与 22。覆盖文件系统差异。
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node: [20, 22]
     steps:
       - uses: actions/checkout@v4
@@ -43,3 +45,41 @@ jobs:
       # 契约守卫在 CI 里没有 DSH 安装 → 明确 SKIP(非 strict),有 DSH 的机器上跑才是硬门禁。
       - name: Runtime contract guard (skips without a DSH install)
         run: node scripts/check-runtime-contract.mjs
+
+  # Host package is public and pinned. No real credentials or user session data.
+  real-host:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        dsh: [0.3.0-rc.5, 0.4.0-rc.2]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned public host and package manager
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ngplus-host" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" pnpm@11.25.0
+          node --input-type=commonjs -e 'const p=require("node:path"); const fs=require("node:fs"); const root=p.join(process.env.RUNNER_TEMP,"ngplus-host","node_modules"); const cli=(name)=>{const dir=p.join(root,name); const pkg=require(p.join(dir,"package.json")); return p.join(dir,typeof pkg.bin==="string"?pkg.bin:pkg.bin[name.split("/").at(-1)]);}; fs.appendFileSync(process.env.GITHUB_ENV,"DSH_BIN="+cli("@deepseek-ai/dsh")+"\nNGPLUS_PNPM_JS="+cli("pnpm")+"\n"); fs.appendFileSync(process.env.GITHUB_PATH,p.join(root,".bin")+"\n");'
+      - name: Real host and stored-data checks
+        run: |
+          node scripts/e2e-host.mjs --fail-on-skip
+          node scripts/e2e-turn.mjs --fail-on-skip
+          node scripts/e2e-archive.mjs --fail-on-skip
+      - name: Upgrade from released tarball
+        run: |
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/dsh-ngplus-0.6.0.tgz" https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.0/dsh-ngplus-0.6.0.tgz
+          node --input-type=commonjs -e 'const fs=require("node:fs");const p=require("node:path");const digest=require("node:crypto").createHash("sha256").update(fs.readFileSync(p.join(process.env.RUNNER_TEMP,"dsh-ngplus-0.6.0.tgz"))).digest("hex");if(digest!=="743c066faee164d7491a32e92459a21e4282cc4ea43f0abbe3da54b0c85ee8b3")throw Error("release tarball hash mismatch");'
+          NGPLUS_TEST_UPGRADE_TARBALL="$RUNNER_TEMP/dsh-ngplus-0.6.0.tgz" node scripts/e2e-turn.mjs --fail-on-skip
+      - name: Rewind coexistence and profile lifecycle
+        if: matrix.dsh == '0.4.0-rc.2'
+        run: |
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/dsh-rewind-0.3.9.tgz" https://github.com/xiaoyuyu6420/dsh-rewind/releases/download/v0.3.9/dsh-rewind-0.3.9.tgz
+          node --input-type=commonjs -e 'const fs=require("node:fs");const p=require("node:path");const digest=require("node:crypto").createHash("sha256").update(fs.readFileSync(p.join(process.env.RUNNER_TEMP,"dsh-rewind-0.3.9.tgz"))).digest("hex");if(digest!=="35899df4ce2e9324949ce3cb482168528de141c0d88fc52642dd44843d235a13")throw Error("Rewind tarball hash mismatch");'
+          NGPLUS_TEST_REWIND_TARBALL="$RUNNER_TEMP/dsh-rewind-0.3.9.tgz" NGPLUS_TEST_PROFILE_LIFECYCLE=1 node scripts/e2e-turn.mjs --fail-on-skip
