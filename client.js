@@ -321,6 +321,43 @@ window.__ModuleLoader__.load({
       compareEmpty: "（这一轮没有文本）",
       compareBack: "返回图谱",
       comparePicked: "已选",
+      cmpReportExport: "导出对比报告",
+      cmpReportHint: "下面是当前对比的 Markdown 报告，可复制，或下载 .md 留档分享",
+      cmpReportDownload: "下载 .md",
+      cmpReportBlindLock: "先揭晓两条分支，再导出对比报告",
+      cmpReportFailed: "报告导出失败：{message}",
+      cmpReportTitle: "分支对比报告",
+      cmpReportMetaTime: "生成时间",
+      cmpReportMetaLeft: "左侧会话",
+      cmpReportMetaRight: "右侧会话",
+      cmpReportMetaRelation: "关系",
+      cmpReportRelationLeftParent: "左是右的父会话",
+      cmpReportRelationRightParent: "右是左的父会话",
+      cmpReportRelationUnknown: "未标注",
+      cmpReportRelationAtSeq: "分叉于第 {n} 轮",
+      cmpReportMetaIdentical: "逐字相同",
+      cmpReportMetaShared: "共同轮数",
+      cmpReportMetaDiverge: "分叉轮",
+      cmpReportSectionReadings: "读数",
+      cmpReportSectionTurns: "分叉后逐轮内容",
+      cmpReportColTurns: "轮数",
+      cmpReportColDuration: "耗时 ms",
+      cmpReportColInput: "入 token",
+      cmpReportColOutput: "出 token",
+      cmpReportColFiles: "改动文件",
+      cmpReportNoUsage: "token 未上报",
+      cmpReportNoTokensUnit: "轮未上报 token",
+      cmpReportSideLeft: "左侧",
+      cmpReportSideRight: "右侧",
+      cmpReportAsk: "问",
+      cmpReportAnswer: "答",
+      cmpReportEmpty: "（空）",
+      cmpReportTruncated: "报告内容较长，已截断。",
+      cmpReportTurnNo: "第 {n} 轮",
+      cmpReportSideFailed: "这条分支读取失败，无读数",
+      cmpReportNoContent: "这一侧没有分叉后的新内容",
+      cmpReportYes: "是",
+      cmpReportNo: "否",
       lineageUntitled: "未命名会话",
     };
     const EN = {
@@ -595,6 +632,43 @@ window.__ModuleLoader__.load({
       compareEmpty: "(no text in this turn)",
       compareBack: "Back to graph",
       comparePicked: "Picked",
+      cmpReportExport: "Export compare report",
+      cmpReportHint: "Markdown report of this comparison below; copy it, or download the .md to keep and share",
+      cmpReportDownload: "Download .md",
+      cmpReportBlindLock: "Reveal the two branches before exporting the report",
+      cmpReportFailed: "Could not export the report: {message}",
+      cmpReportTitle: "Branch compare report",
+      cmpReportMetaTime: "Generated at",
+      cmpReportMetaLeft: "Left session",
+      cmpReportMetaRight: "Right session",
+      cmpReportMetaRelation: "Relation",
+      cmpReportRelationLeftParent: "Left is the parent of the right",
+      cmpReportRelationRightParent: "Right is the parent of the left",
+      cmpReportRelationUnknown: "Not recorded",
+      cmpReportRelationAtSeq: "forked at turn {n}",
+      cmpReportMetaIdentical: "Identical records",
+      cmpReportMetaShared: "Shared turns",
+      cmpReportMetaDiverge: "Diverges from turn",
+      cmpReportSectionReadings: "Readings",
+      cmpReportSectionTurns: "Turns after divergence",
+      cmpReportColTurns: "Turns",
+      cmpReportColDuration: "Took (ms)",
+      cmpReportColInput: "In tokens",
+      cmpReportColOutput: "Out tokens",
+      cmpReportColFiles: "Files changed",
+      cmpReportNoUsage: "token usage not reported",
+      cmpReportNoTokensUnit: "turns without token usage",
+      cmpReportSideLeft: "Left",
+      cmpReportSideRight: "Right",
+      cmpReportAsk: "Q",
+      cmpReportAnswer: "A",
+      cmpReportEmpty: "(empty)",
+      cmpReportTruncated: "Report content truncated for length.",
+      cmpReportTurnNo: "Turn {n}",
+      cmpReportSideFailed: "This branch failed to load; no readings",
+      cmpReportNoContent: "No new turns on this side after divergence",
+      cmpReportYes: "Yes",
+      cmpReportNo: "No",
       lineageUntitled: "Untitled session",
     };
 
@@ -818,6 +892,110 @@ window.__ModuleLoader__.load({
           return true;
         });
       }
+    }
+
+    // ---- 0.7.5：分支对比报告（纯函数，不碰 DOM / 宿主；文案标签由调用方经 strings 传入，便于 smoke 抽取） ----
+    const CMP_REPORT_SIDE_LIMIT = 20_000; // 每侧内容总长封顶
+    const CMP_REPORT_SEG_LIMIT = 4_000; // 单段问 / 答封顶
+
+    function cmpReportShortId(id) {
+      const s = typeof id === "string" ? id : "";
+      return s.slice(0, 8) || "—";
+    }
+    function cmpReportSeg(text) {
+      const raw = typeof text === "string" ? text : "";
+      return raw.length > CMP_REPORT_SEG_LIMIT ? `${raw.slice(0, CMP_REPORT_SEG_LIMIT)}…` : raw;
+    }
+    function cmpReportNum(v) {
+      return typeof v === "number" && Number.isFinite(v) ? String(v) : "—";
+    }
+    function buildCompareReport(opts) {
+      const compare = opts && typeof opts === "object" ? opts.compare : null;
+      const readLeft = opts && typeof opts === "object" ? opts.readLeft : null;
+      const readRight = opts && typeof opts === "object" ? opts.readRight : null;
+      const nowISO = typeof opts?.nowISO === "string" ? opts.nowISO : new Date().toISOString();
+      const S = (opts && typeof opts === "object" && opts.strings) || {};
+      const left = (compare && compare.left) || { sessionId: "", turns: [] };
+      const right = (compare && compare.right) || { sessionId: "", turns: [] };
+      const leftTurns = Array.isArray(left.turns) ? left.turns : [];
+      const rightTurns = Array.isArray(right.turns) ? right.turns : [];
+      const identical = compare?.identical === true;
+      const sharedTurns = Number.isInteger(compare?.sharedTurns) ? compare.sharedTurns : 0;
+      const divergenceTurn = compare?.divergenceTurn ?? null;
+      const relation = compare?.relation ?? null;
+      const startIdx = identical ? 0 : Math.min(sharedTurns, Math.max(leftTurns.length, rightTurns.length));
+
+      let relationText = S.relationUnknown;
+      if (relation?.kind === "left-parent") relationText = `${S.relationLeftParent}（${S.relationAtSeq.replace("{n}", cmpReportNum(relation.atSeq))}）`;
+      else if (relation?.kind === "right-parent") relationText = `${S.relationRightParent}（${S.relationAtSeq.replace("{n}", cmpReportNum(relation.atSeq))}）`;
+
+      const lines = [];
+      lines.push(`# ${S.title}`);
+      lines.push("");
+      lines.push(`- ${S.metaTime}: ${nowISO}`);
+      lines.push(`- ${S.metaLeft}: #${cmpReportShortId(left.sessionId)}`);
+      lines.push(`- ${S.metaRight}: #${cmpReportShortId(right.sessionId)}`);
+      lines.push(`- ${S.metaRelation}: ${relationText}`);
+      lines.push(`- ${S.metaIdentical}: ${identical ? S.yes : S.no}`);
+      lines.push(`- ${S.metaShared}: ${sharedTurns}`);
+      lines.push(`- ${S.metaDiverge}: ${divergenceTurn !== null && divergenceTurn !== undefined ? `#${cmpReportNum(divergenceTurn)}` : "—"}`);
+      lines.push("");
+
+      const readingBlock = (sideLabel, sess, read) => {
+        const head = [`### ${sideLabel}（#${cmpReportShortId(sess.sessionId)}）`];
+        if (read === null) {
+          head.push(S.sideFailed);
+          return head.join("\n");
+        }
+        const missing = Number.isInteger(read.missing) ? read.missing : 0;
+        head.push(`| ${S.colTurns} | ${S.colDuration} | ${S.colInput} | ${S.colOutput} | ${S.colFiles} |`);
+        head.push("| --- | --- | --- | --- | --- |");
+        head.push(`| ${cmpReportNum(read.count)} | ${cmpReportNum(read.duration)} | ${read.anyUsage ? cmpReportNum(read.input) : "—"} | ${read.anyUsage ? cmpReportNum(read.output) : "—"} | ${cmpReportNum(read.files)} |`);
+        if (!read.anyUsage) head.push(`> ${S.noUsage}`);
+        else if (missing > 0) head.push(`> ${missing} ${S.noTokensUnit}`);
+        return head.join("\n");
+      };
+
+      lines.push(`## ${S.sectionReadings}`);
+      lines.push("");
+      lines.push(readingBlock(S.sideLeft, left, readLeft));
+      lines.push("");
+      lines.push(readingBlock(S.sideRight, right, readRight));
+      lines.push("");
+
+      const sideTurnsBlock = (sideLabel, sess, turns) => {
+        const body = [`### ${sideLabel}（#${cmpReportShortId(sess.sessionId)}）`];
+        const diverged = identical ? [] : turns.slice(startIdx);
+        if (diverged.length === 0) {
+          body.push(S.noContent);
+          return body.join("\n");
+        }
+        for (const row of diverged) {
+          if (row === null || typeof row !== "object") continue;
+          const prompt = cmpReportSeg(typeof row.prompt === "string" ? row.prompt : "");
+          const replyRaw = typeof row.reply === "string" ? row.reply : (typeof row.answer === "string" ? row.answer : "");
+          const reply = cmpReportSeg(replyRaw);
+          body.push(`### ${S.turnNo.replace("{n}", cmpReportNum(row.turn))}`);
+          body.push(`**${S.ask}：**`);
+          body.push(prompt === "" ? S.empty : prompt);
+          body.push(`**${S.answer}：**`);
+          body.push(reply === "" ? S.empty : reply);
+          body.push("");
+        }
+        let text = body.join("\n");
+        if (text.length > CMP_REPORT_SIDE_LIMIT) text = `${text.slice(0, CMP_REPORT_SIDE_LIMIT)}\n> ${S.truncated}`;
+        return text;
+      };
+
+      lines.push(`## ${S.sectionTurns}`);
+      lines.push("");
+      lines.push(sideTurnsBlock(S.sideLeft, left, leftTurns));
+      lines.push("");
+      lines.push(sideTurnsBlock(S.sideRight, right, rightTurns));
+
+      const markdown = `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
+      const fileName = `ngplus-compare-${cmpReportShortId(left.sessionId)}-${cmpReportShortId(right.sessionId)}.md`;
+      return { markdown, fileName };
     }
 
     // Input history is read from the host's existing session event log on demand.
@@ -2534,6 +2712,9 @@ window.__ModuleLoader__.load({
       const [blind, setBlind] = useState(true);
       const [adopting, setAdopting] = useState(false);
       const [cmpRead, setCmpRead] = useState({ left: null, right: null });
+      // 0.7.5：对比报告导出面板（只读 textarea + 复制 + 下载 .md）
+      const [cmpReportOpen, setCmpReportOpen] = useState(false);
+      const [cmpReportNote, setCmpReportNote] = useState(null);
       const cmpSeqRef = useRef(0);
       const mountedRef = useRef(true);
       const anchorRef = useRef(null);
@@ -2610,6 +2791,8 @@ window.__ModuleLoader__.load({
         setCmpError("");
         setCmpPhase("loading");
         setCmpSideError({ left: "", right: "" });
+        setCmpReportOpen(false);
+        setCmpReportNote(null);
         setTree(null);
         setTimeline(null);
         void load();
@@ -2705,6 +2888,8 @@ window.__ModuleLoader__.load({
         setNote("");
         setView("compare");
         setBlind(true);
+        setCmpReportOpen(false);
+        setCmpReportNote(null);
         // Randomize A/B; do not expose the selected identity in a hover title.
         const ids = Math.random() < 0.5 ? pickIds : [...pickIds].reverse();
         setPickIds(ids);
@@ -2865,6 +3050,55 @@ window.__ModuleLoader__.load({
         const rightTurns = Array.isArray(right.turns) ? right.turns : [];
         const startIdx = compare.identical ? 0 : Math.min(compare.sharedTurns ?? 0, Math.max(leftTurns.length, rightTurns.length));
         const rowCount = Math.max(leftTurns.length, rightTurns.length) - startIdx;
+        // 0.7.5：报告导出门禁——ok / partial-failed 且至少一侧有读数或轮次；盲选未揭晓时禁用，避免泄漏答案归属
+        const readLeft = readOf(cmpRead.left);
+        const readRight = readOf(cmpRead.right);
+        const reportPhaseOk = cmpPhase === "ok" || cmpPhase === "partial-failed";
+        const reportHasData = leftTurns.length > 0 || rightTurns.length > 0 || readLeft !== null || readRight !== null;
+        const reportEnabled = reportPhaseOk && reportHasData && !blind;
+        const reportStrings = {
+          title: T("cmpReportTitle"), metaTime: T("cmpReportMetaTime"),
+          metaLeft: T("cmpReportMetaLeft"), metaRight: T("cmpReportMetaRight"),
+          metaRelation: T("cmpReportMetaRelation"), relationLeftParent: T("cmpReportRelationLeftParent"),
+          relationRightParent: T("cmpReportRelationRightParent"), relationUnknown: T("cmpReportRelationUnknown"),
+          relationAtSeq: T("cmpReportRelationAtSeq"), metaIdentical: T("cmpReportMetaIdentical"),
+          metaShared: T("cmpReportMetaShared"), metaDiverge: T("cmpReportMetaDiverge"),
+          sectionReadings: T("cmpReportSectionReadings"), sectionTurns: T("cmpReportSectionTurns"),
+          colTurns: T("cmpReportColTurns"), colDuration: T("cmpReportColDuration"),
+          colInput: T("cmpReportColInput"), colOutput: T("cmpReportColOutput"), colFiles: T("cmpReportColFiles"),
+          noUsage: T("cmpReportNoUsage"), noTokensUnit: T("cmpReportNoTokensUnit"),
+          sideLeft: T("cmpReportSideLeft"), sideRight: T("cmpReportSideRight"),
+          ask: T("cmpReportAsk"), answer: T("cmpReportAnswer"), empty: T("cmpReportEmpty"),
+          truncated: T("cmpReportTruncated"), turnNo: T("cmpReportTurnNo"),
+          sideFailed: T("cmpReportSideFailed"), noContent: T("cmpReportNoContent"),
+          yes: T("cmpReportYes"), no: T("cmpReportNo")
+        };
+        const cmpReport = reportPhaseOk && reportHasData
+          ? buildCompareReport({ compare, readLeft, readRight, nowISO: new Date().toISOString(), strings: reportStrings })
+          : null;
+        const onCopyReport = async () => {
+          if (!cmpReport) return;
+          const ok = await runGuarded(() => copyText(cmpReport.markdown));
+          if (mountedRef.current) setCmpReportNote(ok.ok && ok.value === true
+            ? { tone: "info", text: T("copyDone") }
+            : { tone: "error", text: T("copyFailed") });
+        };
+        const onDownloadReport = async () => {
+          if (!cmpReport) return;
+          const r = await runGuarded(() => {
+            const blob = new Blob([cmpReport.markdown], { type: "text/markdown;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = cmpReport.fileName;
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 1000);
+          });
+          if (!r.ok && mountedRef.current) setCmpReportNote({ tone: "error", text: T("cmpReportFailed", { message: r.message }) });
+        };
         const labelFor = (side, id) => {
           if (blind) return side === "left" ? T("compareSideA") : T("compareSideB");
           return `${nodeLabel(id)} · ${shortId(id)}`;
@@ -2937,12 +3171,33 @@ window.__ModuleLoader__.load({
         return h("div", { className: "ngp-cmp-wrap", "data-dsh-ngplus-compare": blind ? "blind" : "revealed", "data-dsh-ngplus-compare-state": cmpPhase },
           h("div", { className: "ngp-cmp-bar" },
             h("span", { className: "ngp-arc-muted" }, blind ? T("compareBlind") : summaryLine),
-            h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-compare-reveal": "1", onClick: () => setBlind(!blind) }, blind ? T("compareReveal") : T("compareBlindAgain"))),
+            h("div", { className: "ngp-arc-row" },
+              reportPhaseOk && reportHasData ? h("button", {
+                type: "button",
+                className: "ngp-tbtn",
+                disabled: !reportEnabled,
+                title: blind ? T("cmpReportBlindLock") : undefined,
+                "data-dsh-ngplus-compare-report": "export",
+                onClick: () => { if (!reportEnabled) return; setCmpReportOpen((v) => !v); setCmpReportNote(null); }
+              }, T("cmpReportExport")) : null,
+              h("button", {
+                type: "button",
+                className: "ngp-tbtn",
+                "data-dsh-ngplus-compare-reveal": "1",
+                onClick: () => { setBlind(!blind); if (!blind) { setCmpReportOpen(false); setCmpReportNote(null); } }
+              }, blind ? T("compareReveal") : T("compareBlindAgain")))),
           blind ? null : h("div", { className: "ngp-cmp-relation ngp-arc-muted" }, summaryLine),
           cmpPhase === "partial-failed"
             ? h("div", { className: "ngp-note ngp-note--error", "data-dsh-ngplus-compare-partial": "1" }, T("comparePartialNote"))
             : null,
-          h("div", { className: "ngp-cmp-cols" }, column("left", left, leftTurns), column("right", right, rightTurns)));
+          h("div", { className: "ngp-cmp-cols" }, column("left", left, leftTurns), column("right", right, rightTurns)),
+          cmpReportOpen && cmpReport ? h("div", { className: "ngp-cmp-report", "data-dsh-ngplus-compare-report": "panel" },
+            h("div", { className: "ngp-note" }, T("cmpReportHint")),
+            h("textarea", { className: "ngp-input ngp-input--area", rows: 10, readOnly: true, value: cmpReport.markdown, "data-dsh-ngplus-compare-report": "text" }),
+            cmpReportNote ? h("div", { className: cmpReportNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, cmpReportNote.text) : null,
+            h("div", { className: "ngp-foot" },
+              h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", "data-dsh-ngplus-compare-report": "copy", onClick: () => void onCopyReport() }, T("phraseCopy")),
+              h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-compare-report": "download", onClick: () => void onDownloadReport() }, T("cmpReportDownload")))) : null);
       })();
 
       let body;
@@ -2995,6 +3250,7 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ["slots", "sessions", "workspaces", "uiWorkspace", "locale"],
+      buildCompareReport,
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), "dsh-ngplus: locale");
 
@@ -3179,6 +3435,8 @@ window.__ModuleLoader__.load({
             ".ngp-lin-row--picked{border-color:var(--ngp-accent);background:var(--ngp-accent-soft)}",
             ".ngp-cmp-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}",
             ".ngp-cmp-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--ngp-fs-xs)}",
+            ".ngp-cmp-report{display:flex;flex-direction:column;gap:var(--ngp-gap-2);margin-top:var(--ngp-gap-2);border-top:1px solid var(--ngp-border);padding-top:var(--ngp-gap-2)}",
+            ".ngp-cmp-report textarea{white-space:pre;max-height:260px}",
             ".ngp-cmp-relation{font-size:var(--ngp-fs-xs)}",
             ".ngp-cmp-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;min-width:0}",
             ".ngp-cmp-col{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-md);padding:8px}",
