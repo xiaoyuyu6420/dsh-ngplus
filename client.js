@@ -139,6 +139,15 @@ window.__ModuleLoader__.load({
       phraseSave: "保存",
       phraseEmpty: "暂无短语，点「编辑」添加",
       phraseHint: "每行一条短语",
+      phraseExport: "导出片段",
+      phraseImport: "导入片段",
+      phraseCopy: "复制",
+      phraseExportHint: "下面是当前片段的 JSON，可手动复制，或点「复制」",
+      phraseImportHint: "粘贴 JSON 数组，或每行一条：标题 | 内容",
+      phraseImportEmpty: "先粘贴要导入的内容。",
+      phraseImportBadJson: "内容既不是 JSON 数组，也没法按纯文本解析。",
+      phraseImportNoValid: "没有可导入的有效条目。",
+      phraseImportDone: "已导入 {added} 条；跳过重复 {dups} 条，超出上限丢弃 {dropped} 条。",
       starred: "收藏的消息",
       starredEmpty: "暂无收藏",
       starTurn: "第 {turn} 轮",
@@ -158,6 +167,8 @@ window.__ModuleLoader__.load({
       favoriteItem: "{sid} · 第 {turn} 轮",
       favoriteRemove: "移除收藏",
       favoriteClickHint: "点一下填入当前输入框",
+      favSearchPlaceholder: "搜索标题、摘要、会话 id…",
+      favNoMatch: "没有匹配的收藏。",
       phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
       restOn: "开",
@@ -370,6 +381,15 @@ window.__ModuleLoader__.load({
       phraseSave: "Save",
       phraseEmpty: "No saved prompts, click Edit to add",
       phraseHint: "One prompt per line",
+      phraseExport: "Export phrases",
+      phraseImport: "Import phrases",
+      phraseCopy: "Copy",
+      phraseExportHint: "JSON for the current phrases below; copy it manually or hit Copy",
+      phraseImportHint: "Paste a JSON array, or one line per phrase: title | text",
+      phraseImportEmpty: "Paste something to import first.",
+      phraseImportBadJson: "Not a JSON array, and it could not be parsed as plain text.",
+      phraseImportNoValid: "No valid entries found.",
+      phraseImportDone: "Imported {added}; skipped {dups} duplicates, dropped {dropped} over the limit.",
       starred: "Starred messages",
       starredEmpty: "No starred messages",
       starTurn: "Turn {turn}",
@@ -389,6 +409,8 @@ window.__ModuleLoader__.load({
       favoriteItem: "{sid} · turn {turn}",
       favoriteRemove: "Remove favorite",
       favoriteClickHint: "Click to insert into the current composer",
+      favSearchPlaceholder: "Search title, summary, session id…",
+      favNoMatch: "No matching favorites.",
       phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
       restOn: "On",
@@ -808,6 +830,29 @@ window.__ModuleLoader__.load({
       }).filter(Boolean).slice(0, 50);
     }
     function savePhraseObjects(list) { writeStore(PHRASES_V2_KEY, list.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`)); }
+    // 0.6.4：导入片段。接受 JSON 数组（每项 title/text，title 可缺省）或纯文本行；
+    // 校验规则与 parsePhraseLine 一致：非空、字符串、trim、标题截到 40 字。
+    function parsePhraseImport(raw) {
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
+      if (parsed !== undefined && parsed !== null && !Array.isArray(parsed)) throw new Error("not a phrase array");
+      const picked = [];
+      if (Array.isArray(parsed)) {
+        for (const it of parsed) {
+          if (it === null || typeof it !== "object") continue;
+          const text = typeof it.text === "string" ? it.text.trim() : "";
+          if (text === "") continue;
+          const title = typeof it.title === "string" && it.title.trim() !== "" ? it.title.trim().slice(0, 40) : text.slice(0, 18);
+          picked.push({ title, text });
+        }
+      } else {
+        for (const line of raw.split("\n")) {
+          const p = parsePhraseLine(line);
+          if (p !== null) picked.push(p);
+        }
+      }
+      return picked;
+    }
     function jumpToTurn(turn) {
       safeDom(() => {
         const el = document.querySelector(`[data-chat-turn="${turn}"]`);
@@ -1317,6 +1362,7 @@ window.__ModuleLoader__.load({
     // ---- composer toolbar ----
 
     const PHRASES_KEY = "dsh-ngplus.phrases";
+    const PHRASE_LIMIT = 50;
     function loadPhrases() { return loadPhraseObjects(); }
     // ---- composer quick menu ----
     // 原本这里有 5 个无文字小图标（提示词 / 继续 / 历史 / 收藏 / 心情）。反馈「看不懂、很乱」后
@@ -1388,6 +1434,10 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [failed, setFailed] = useState(false);
       const [restOn, setRestOn] = useState(() => restEnabled());
+      const [favQuery, setFavQuery] = useState("");
+      const [phraseIo, setPhraseIo] = useState(null);
+      const [importDraft, setImportDraft] = useState("");
+      const [phraseNote, setPhraseNote] = useState(null);
 
       useEffect(() => {
         if (rewindBlocked || view !== "history") return;
@@ -1404,7 +1454,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setEditing(false); };
+      const close = () => { setOpen(false); setView("root"); setEditing(false); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       useEffect(() => {
@@ -1417,15 +1467,18 @@ window.__ModuleLoader__.load({
       }, [open]);
       const openView = (v) => {
         if (v === "history") { setItems([]); setHistoryStatus("loading"); }
-        if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); }
+        if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); setFavQuery(""); }
         if (v === "actions") setActions(loadQuickActions());
         setEditing(false);
         setActionEditing(false);
+        setPhraseIo(null);
+        setImportDraft("");
+        setPhraseNote(null);
         setView(v);
       };
       const insert = (text) => { void setDraftOn(ctx, sessionId, text); close(); };
       const save = () => {
-        const next = draft.split("\n").map(parsePhraseLine).filter(Boolean).slice(0, 50);
+        const next = draft.split("\n").map(parsePhraseLine).filter(Boolean).slice(0, PHRASE_LIMIT);
         savePhraseObjects(next);
         setPhrases(next);
         setEditing(false);
@@ -1454,6 +1507,43 @@ window.__ModuleLoader__.load({
       };
       const doContinue = async () => { await doSend(t("continueText")); };
       const toggleRest = () => { const next = !restOn; setRestOn(next); setRestEnabled(next); };
+      // 0.6.4：跨会话收藏按标题/摘要/会话 id（含短 id）大小写不敏感过滤
+      const favQueryLc = favQuery.trim().toLowerCase();
+      const visibleFavs = favQueryLc === "" ? favs : favs.filter((fav) => {
+        const sid = fav.sessionId.toLowerCase();
+        return fav.text.toLowerCase().includes(favQueryLc)
+          || sid.includes(favQueryLc)
+          || sid.slice(0, 8).includes(favQueryLc);
+      });
+      const phraseExportJson = () => JSON.stringify(phrases.map((p) => ({ title: p.title, text: p.text })), null, 2);
+      const onCopyExport = async () => {
+        const ok = await runGuarded(() => copyText(phraseExportJson()));
+        setPhraseNote(ok.ok && ok.value === true ? { tone: "info", text: t("copyDone") } : { tone: "error", text: t("copyFailed") });
+      };
+      const onImportPhrases = () => {
+        const raw = importDraft.trim();
+        if (raw === "") { setPhraseNote({ tone: "error", text: t("phraseImportEmpty") }); return; }
+        let picked;
+        try { picked = parsePhraseImport(raw); } catch { picked = null; }
+        if (picked === null) { setPhraseNote({ tone: "error", text: t("phraseImportBadJson") }); return; }
+        if (picked.length === 0) { setPhraseNote({ tone: "error", text: t("phraseImportNoValid") }); return; }
+        const seen = new Set(phrases.map((p) => `${p.title}\u0000${p.text}`));
+        const merged = phrases.slice();
+        let added = 0; let dups = 0; let dropped = 0;
+        for (const p of picked) {
+          const key = `${p.title}\u0000${p.text}`;
+          if (seen.has(key)) { dups += 1; continue; }
+          if (merged.length >= PHRASE_LIMIT) { dropped += 1; continue; }
+          seen.add(key);
+          merged.push(p);
+          added += 1;
+        }
+        savePhraseObjects(merged);
+        setPhrases(merged);
+        setImportDraft("");
+        setPhraseIo(null);
+        setPhraseNote({ tone: "info", text: t("phraseImportDone", { added, dups, dropped }) });
+      };
 
       const menuRow = (label, onClick, opts = {}) => h("button", {
         type: "button",
@@ -1499,13 +1589,34 @@ window.__ModuleLoader__.load({
                   failed ? h("div", { className: "ngp-note ngp-note--error" }, t("quickActionsRunFailed")) : null)
               : view === "phrases"
                 ? h("div", { className: "ngp-menu__body" },
-                    menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
-                    phrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("phraseEmpty")) : null,
-                    phrases.map((p) => h("button", { key: `${p.title}-${p.text.slice(0, 12)}`, type: "button", className: "ngp-row", title: p.text, onClick: () => insert(p.text) },
-                      h("span", { className: "ngp-row__label" }, p.title),
-                      h("span", { className: "ngp-row__hint" }, p.text.slice(0, 24) + (p.text.length > 24 ? "…" : "")))),
-                    h("div", { className: "ngp-foot ngp-foot--spaced" },
-                      h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setDraft(phrases.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`).join("\n")); setEditing(true); } }, t("phraseEdit"))))
+                    phraseIo === "export"
+                      ? h("div", { className: "ngp-menu__body" },
+                          menuRow(t("quickBack"), () => setPhraseIo(null), { icon: ChevronLeftIcon, chevron: false }),
+                          h("div", { className: "ngp-note" }, t("phraseExportHint")),
+                          h("textarea", { className: "ngp-input ngp-input--area", rows: 8, readOnly: true, value: phraseExportJson() }),
+                          phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
+                          h("div", { className: "ngp-foot" },
+                            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: () => void onCopyExport() }, t("phraseCopy")),
+                            h("button", { type: "button", className: "ngp-tbtn", onClick: () => setPhraseIo(null) }, t("cancel"))))
+                      : phraseIo === "import"
+                        ? h("div", { className: "ngp-menu__body" },
+                            menuRow(t("quickBack"), () => { setPhraseIo(null); setImportDraft(""); setPhraseNote(null); }, { icon: ChevronLeftIcon, chevron: false }),
+                            h("div", { className: "ngp-note" }, t("phraseImportHint")),
+                            h("textarea", { className: "ngp-input ngp-input--area", rows: 8, value: importDraft, onChange: (e) => setImportDraft(e.target.value), placeholder: t("phraseImportHint") }),
+                            phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
+                            h("div", { className: "ngp-foot" },
+                              h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: onImportPhrases }, t("phraseImport")),
+                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo(null); setImportDraft(""); setPhraseNote(null); } }, t("cancel"))))
+                        : h("div", null,
+                            phrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("phraseEmpty")) : null,
+                            phrases.map((p) => h("button", { key: `${p.title}-${p.text.slice(0, 12)}`, type: "button", className: "ngp-row", title: p.text, onClick: () => insert(p.text) },
+                              h("span", { className: "ngp-row__label" }, p.title),
+                              h("span", { className: "ngp-row__hint" }, p.text.slice(0, 24) + (p.text.length > 24 ? "…" : "")))),
+                            phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
+                            h("div", { className: "ngp-foot ngp-foot--spaced" },
+                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setDraft(phrases.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`).join("\n")); setEditing(true); } }, t("phraseEdit")),
+                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("export"); setPhraseNote(null); } }, t("phraseExport")),
+                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("import"); setImportDraft(""); setPhraseNote(null); } }, t("phraseImport")))))
               : view === "actions"
                 ? h("div", { className: "ngp-menu__body", "data-dsh-ngplus-actions-view": "1" },
                     menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
@@ -1539,7 +1650,10 @@ window.__ModuleLoader__.load({
                             h("span", { className: "ngp-row__label" }, t("starTurn", { turn })))),
                       favs.length > 0 ? h("div", { className: "ngp-menu-group", "data-dsh-ngplus-favorites": "1" },
                         h("div", { className: "ngp-menu-empty" }, t("favoriteAll")),
-                        favs.slice().reverse().map((fav) => h("div", { key: `${fav.sessionId}-${fav.turn}`, className: "ngp-fav" },
+                        h("input", { type: "search", className: "ngp-input", value: favQuery, placeholder: t("favSearchPlaceholder"), "aria-label": t("favSearchPlaceholder"), onChange: (e) => setFavQuery(e.target.value) }),
+                        visibleFavs.length === 0
+                          ? h("div", { className: "ngp-menu-empty" }, t("favNoMatch"))
+                          : visibleFavs.slice().reverse().map((fav) => h("div", { key: `${fav.sessionId}-${fav.turn}`, className: "ngp-fav" },
                           h("button", {
                             type: "button", className: "ngp-row ngp-fav__main", title: `${t("favoriteClickHint")}\n${fav.text}`,
                             onClick: () => insert(fav.text)
