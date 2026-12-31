@@ -1486,10 +1486,12 @@ function apply(ctx) {
     try { names = await readdir(storageRoot(), { withFileTypes: true }); } catch { return []; }
     const rows = [];
     for (const entry of names) {
-      if (!entry.isDirectory() || entry.name === "archives") continue;
+      if (!entry.isDirectory() || entry.isSymbolicLink()
+        || entry.name === "archives" || entry.name === "recycle" || entry.name === "exports"
+        || entry.name.startsWith(".") || !isSafeStorageSegment(entry.name)) continue;
       const abs = join(storageRoot(), entry.name);
-      let mtimeMs = 0;
-      try { mtimeMs = (await stat(abs)).mtimeMs; } catch {}
+      let mtimeMs;
+      try { mtimeMs = (await stat(abs)).mtimeMs; } catch { continue; }
       rows.push({ id: entry.name, abs, mtimeMs, bytes: await dirBytes(abs) });
     }
     let totalBytes = rows.reduce((sum, row) => sum + row.bytes, 0);
@@ -1499,11 +1501,16 @@ function apply(ctx) {
       if (rows.length - pruned.length <= maxSessions && totalBytes <= maxBytes) break;
       if (row.id === currentSessionId) continue;
       try {
-        await rm(row.abs, { recursive: true, force: true });
+        // Windows can briefly retain file handles while startup GC scans a store.
+        // Bounded retries preserve the same retention rule without ignoring a
+        // transient EBUSY/EPERM/ENOTEMPTY from Node's recursive remove.
+        await rm(row.abs, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         pruned.push(row.id);
         totalBytes -= row.bytes;
         ctx.logger?.warn?.(`[dsh-ngplus] pruned old checkpoint store ${row.id} (limits: ${maxSessions} sessions / ${maxBytes} bytes)`);
-      } catch {}
+      } catch (error) {
+        ctx.logger?.warn?.(`[dsh-ngplus] could not prune old checkpoint store ${row.id}: ${error?.code ?? "unknown"}`);
+      }
     }
     return pruned;
   }

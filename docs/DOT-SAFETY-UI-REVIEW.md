@@ -72,3 +72,7 @@ Backup 候选为 macOS 本地工作目录的只读打包快照，非已发布 0.
 复现升级：设 `NGPLUS_TEST_UPGRADE_TARBALL=/path/to/dsh-ngplus-0.6.0.tgz` 并运行 `node scripts/e2e-turn.mjs --fail-on-skip`；使用公开 Release 原包 SHA256：`743c066faee164d7491a32e92459a21e4282cc4ea43f0abbe3da54b0c85ee8b3`。Windows CI 尚未运行，将候选推至 `dot/ci-ngplus-0.6.1` 测试分支即可触发全矩阵（`dot/ci-*`），不需要开 PR，不打 tag 或发布，绿灯后再考虑合并发版。
 
 分发状态：公开 GitHub v0.6.0 包已下载并核验；npm registry 对 `@xiaoyuyu6420/dsh-ngplus@0.6.0` 返回 E404，不能把 GitHub Release 成功当成 npm 成功。0.6.1 尚未推送、打 tag 或发布。
+
+### 首轮远端 CI 反馈（2027-01-01）
+
+在测试分支 `dot/ci-ngplus-0.6.1` 的 [CI 53024784010](https://github.com/xiaoyuyu6420/dsh-ngplus/actions/runs/53024784010) 中，Windows + Node 20 的检查点保留上限测试等待最旧目录删除超时（69/70），Windows + Node 22 同一测试通过。首次日志没有文件系统错误详情，不能确定是否为短暂的 Windows 文件占用。保留原断言，给递归删除增加 Node 原生的有限重试，并记录未能清理的错误码；同时明确排除回收站、导出目录和隐藏暂存目录，避免误把它们计入检查点保留份数。macOS Host 70/70，目标保留测试连续 10 次通过。需以同一测试分支下一轮完整 CI 为准，不将此处本地结果视为 Windows 实测。

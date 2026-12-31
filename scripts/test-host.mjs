@@ -1389,14 +1389,31 @@ defineCase("落盘上限: 检查点会话目录超出 maxCheckpointSessions 时�
   const mid = new Date(Date.now() - 1800_000);
   await utimes(join(storage, "session-old-1"), old, old);
   await utimes(join(storage, "session-old-2"), mid, mid);
+  // Reserved data is not part of checkpoint retention even when it is older.
+  for (const name of ["archives", "recycle", "exports", ".staging"]) {
+    await mkdir(join(storage, name), { recursive: true });
+    await writeFile(join(storage, name, "keep.json"), "{}");
+    await utimes(join(storage, name), old, old);
+  }
 
   const session = mkSession({ id: "s-new", cwd: ws });
   const { mock } = await env.start({ sessions: [session] });
   mock.emit(session, turnStart(0, 1));
   await waitFor(() => existsSync(join(storage, "s-new")), "新会话检查点目录建立");
-  await waitFor(() => !existsSync(join(storage, "session-old-1")), "最旧的检查点目录被清理");
+  try {
+    await waitFor(() => !existsSync(join(storage, "session-old-1")), "最旧的检查点目录被清理");
+  } catch (cause) {
+    const directories = await readdir(storage, { withFileTypes: true });
+    const state = await Promise.all(directories.filter(e => e.isDirectory()).map(async e => ({
+      name: e.name, mtimeMs: (await stat(join(storage, e.name))).mtimeMs
+    })));
+    throw new Error(`retention failed: directories=${JSON.stringify(state)} warnings=${JSON.stringify(mock.warnings())}`, { cause });
+  }
   assert.equal(existsSync(join(storage, "session-old-2")), true, "较新的旧目录应保留");
   assert.equal(existsSync(join(storage, "s-new")), true, "当前会话目录不能删");
+  for (const name of ["archives", "recycle", "exports", ".staging"]) {
+    assert.equal(existsSync(join(storage, name, "keep.json")), true, `保留份数不能删除 ${name}`);
+  }
   assert.ok(mock.warnings().some((m) => m.includes("pruned old checkpoint store session-old-1")), `warnings=${JSON.stringify(mock.warnings())}`);
 });
 
