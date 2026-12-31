@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-本源码版本 0.7.6：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+本源码版本 0.7.7：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.7.7 修复短会话 ID 撞名：收藏行、图谱节点、归档行等统一去掉 `session-`/`demo-` 前缀再取 8 位（如 `#e6d7ee31` 而不是 `#session-`）。
 
 0.7.6 自定义快捷动作可导出/导入 JSON（也接受「名称 = 内容」文本行），导入去重、截断、计数，并显示已配置 N / 20。
 
@@ -86,7 +88,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ```sh
 # 推荐：从 Releases 下载与所需版本对应的 tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.6/dsh-ngplus-0.7.6.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.7/dsh-ngplus-0.7.7.tgz
 
 # GitHub 源码直装（跟随 main，非固定发布版）
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
@@ -149,7 +151,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 ## 测试
 
-0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 / 0.7.1 / 0.7.3 / 0.7.4 / 0.7.5 / 0.7.6 跑轻量门禁；0.7.0、0.7.2 三个宿主全量复跑：
+0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 / 0.7.1 / 0.7.3 / 0.7.4 / 0.7.5 / 0.7.6 / 0.7.7 跑轻量门禁；0.7.0、0.7.2 三个宿主全量复跑：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|
