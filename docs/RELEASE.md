@@ -3,13 +3,13 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.7.0）
+## 1. 渠道一览（0.7.1）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出 `dsh-ngplus-0.6.1.tgz`（2,053,210 字节，资产 HTTP 200；CI 全绿含 Windows 真宿主；npm 因 NPM_TOKEN 缺失未发布）；v0.6.2 已产出 `dsh-ngplus-0.6.2.tgz`（2,054,377 字节，资产 HTTP 200）；v0.6.3 已产出 `dsh-ngplus-0.6.3.tgz`（2,054,800 字节，资产 HTTP 200）；v0.6.4 已产出 `dsh-ngplus-0.6.4.tgz`（2,059,311 字节，资产 HTTP 200）；v0.7.0 已产出 `dsh-ngplus-0.7.0.tgz`（2,060,296 字节，资产 HTTP 200） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出 `dsh-ngplus-0.6.1.tgz`（2,053,210 字节，资产 HTTP 200；CI 全绿含 Windows 真宿主；npm 因 NPM_TOKEN 缺失未发布）；v0.6.2 已产出 `dsh-ngplus-0.6.2.tgz`（2,054,377 字节，资产 HTTP 200）；v0.6.3 已产出 `dsh-ngplus-0.6.3.tgz`（2,054,800 字节，资产 HTTP 200）；v0.6.4 已产出 `dsh-ngplus-0.6.4.tgz`（2,059,311 字节，资产 HTTP 200）；v0.7.0 已产出 `dsh-ngplus-0.7.0.tgz`（2,060,296 字节，资产 HTTP 200）；v0.7.1 待发布 | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | 以 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 version` 实际返回为准 | 首次发布需要有权限的账号；自动发布使用本仓库的 `NPM_TOKEN`，未来可配置可信发布 |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
@@ -50,6 +50,13 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 5. 发布后核对 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 dist.integrity` 与 GitHub tarball 的 SHA-512。配置可信发布（OIDC）需先确认包已在 npm 创建，后续单独验证配置。
 
 ## 4. 发版记录
+
+### 0.7.1（2027-01-01）
+
+导出会话为 Markdown：
+- 宿主 `exportSessionMarkdown`：整段会话提取（不套对比的 4000 字 / 120 轮上限），上限 500 轮 / 30 万字符，多段回答合并、中断标记、截断说明；空会话返回空串，非法 id 400；host 单测 76→77。
+- 快捷菜单根菜单新增「导出会话为 Markdown」，Blob 下载 `ngplus-<短id>.md`；新增 5 个文案键四处同步。
+- 文档 `docs/m0.7.1-export-markdown.md`；轻量门禁：ZIP 27/27、host 77/77、doctor 14/14、client 静态 PASS、0.3.0-rc.5 契约 20/20。
 
 ### 0.7.0（2027-01-01）
 

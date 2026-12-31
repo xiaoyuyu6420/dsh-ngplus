@@ -4,7 +4,9 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-This source version is 0.7.0. It adds per-branch readings to the compare view; 0.6.1 hardened archive verification and path handling, fixed rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+This source version is 0.7.1. It adds per-branch readings to the compare view; 0.6.1 hardened archive verification and path handling, fixed rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+
+0.7.1 adds "Export session as Markdown" to the Quick menu: downloads the whole session (full prompts and replies, not clamped to 4,000 chars) as a .md file.
 
 0.7.0 adds a "Verify all" action to the archive panel and shows failure reason codes with file paths (up to three) for single and bulk verification.
 
@@ -100,18 +102,18 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.7.0 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
+Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.7.1 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.7.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.7.1.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.7.0.tgz                   # pinned version
-# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.7.0
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.7.1.tgz                   # pinned version
+# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.7.1
 ```
 
 `install.sh` in this repository wraps those channels and finds the CLI bundled with the Desktop app on its own (override with `DSH_CLI=/path/to/dsh`):
@@ -140,7 +142,7 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 | Test | Command | Result |
 |---|---|---|
 | ZIP adversarial unit tests | `node scripts/test-zip.mjs --strict` | 27/27 (traversal matrix, symlink/device/FIFO/socket entries, data descriptor, ZIP64 extra, local/central mismatch, CRC tamper, bomb caps, truncation) |
-| Host unit tests | `node scripts/test-host.mjs --strict` | 76/76 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, governance + recycle bin, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, import manifest checks, timeline readings, scheduled backup anchor/catch-up/backoff/settings, rescue script, path normalisation + legacy Windows checkpoint, orphan blob GC, serialised archive writes, atomic session restore, branch compare transcript/prefix/divergence/relation, 0.6.1 archive safety and plugin coexistence) |
+| Host unit tests | `node scripts/test-host.mjs --strict` | 77/77 (snapshots, restore, auth, git auto-commit, concurrency, blob budget, archive round-trip, governance + recycle bin, module switch, retention, checkpoint cap, co-install detection, malformed manifest, tmp cleanup, profile config collection, 413 body cap, export race, import manifest checks, timeline readings, scheduled backup anchor/catch-up/backoff/settings, rescue script, path normalisation + legacy Windows checkpoint, orphan blob GC, serialised archive writes, atomic session restore, branch compare transcript/prefix/divergence/relation, 0.6.1 archive safety and plugin coexistence) |
 | Offline doctor unit tests | `node scripts/test-doctor.mjs` | 14/14 |
 | Real-host boot smoke | `node scripts/e2e-host.mjs` | 21/21 (isolated DSH_HOME, tarball install, boot, client bundle, API 401/405/404, archive create/list/verify/drill/delete) |
 | Two real turns | `node scripts/e2e-turn.mjs` | 48/48 on 0.3.0-rc.5, 46/46 on 0.4.0-rc.2 and 0.4.1-alpha.1 (isolated home plus a local fake model endpoint; two real turns, checkpoints and restore, branch map, branch compare, diff preview, archive governance and per-turn readings; two governance-delete assertions are skipped on 0.4 by design because of the active write handle; see [docs/e2e-turn.md](docs/e2e-turn.md)) |

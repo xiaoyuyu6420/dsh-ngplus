@@ -1465,6 +1465,67 @@ function transcriptOf(events) {
   return { turns: rows, truncated: false };
 }
 
+// 0.7.1：整段会话导出为 Markdown（与对比用的 transcriptOf 分开：不截断到 4000 字，单独设导出上限）
+const EXPORT_MAX_TURNS = 500;
+const EXPORT_MAX_CHARS = 300000;
+function exportMarkdownOf(events, sessionId) {
+  const turns = new Map();
+  const ensure = (n) => {
+    if (!turns.has(n)) turns.set(n, { turn: n, prompt: "", promptDirect: false, parts: [], interrupted: false });
+    return turns.get(n);
+  };
+  let current = null;
+  for (const ev of Array.isArray(events) ? events : []) {
+    if (ev === null || typeof ev !== "object") continue;
+    const data = ev.data ?? {};
+    if (ev.type === "turn/start" && Number.isInteger(data.turn)) current = ensure(data.turn);
+    else if (ev.type === "turn/end" && Number.isInteger(data.turn)) { ensure(data.turn); if (current !== null && current.turn === data.turn) current = null; }
+    else if (ev.type === "user/message") {
+      const n = Number.isInteger(data.turn) ? data.turn : current?.turn;
+      if (!Number.isInteger(n)) continue;
+      const text = messageTextOf(data.content).trim();
+      if (text === "") continue;
+      const row = ensure(n);
+      const direct = data.source?.kind === "user";
+      if (row.prompt === "" || (direct && !row.promptDirect)) { row.prompt = text; row.promptDirect = direct; }
+    } else if (ev.type === "assistant/message") {
+      const n = Number.isInteger(data.turn) ? data.turn : current?.turn;
+      if (!Number.isInteger(n)) continue;
+      const row = ensure(n);
+      if (data.interrupted === true) row.interrupted = true;
+      const text = messageTextOf(data.message?.content).trim();
+      if (text !== "") row.parts.push(text);
+    }
+  }
+  const all = [...turns.values()].filter((r) => r.prompt !== "" || r.parts.length > 0).sort((a, b) => a.turn - b.turn);
+  const omitted = all.length > EXPORT_MAX_TURNS;
+  const picked = omitted ? all.slice(-EXPORT_MAX_TURNS) : all;
+  const title = (picked[0]?.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || "会话导出";
+  const blocks = [];
+  let chars = 0;
+  let included = 0;
+  let cutByChars = false;
+  for (const row of picked) {
+    const lines = [`## 第 ${row.turn} 轮`, "", "**问：**", ""];
+    lines.push(row.prompt !== "" ? row.prompt : "（无提问记录）");
+    lines.push("", "**答：**", "");
+    lines.push(row.parts.length > 0 ? row.parts.join("\n\n") : "（无回答记录）");
+    if (row.interrupted) lines.push("", "> 这一轮的回答被中断。");
+    const block = lines.join("\n");
+    if (chars + block.length > EXPORT_MAX_CHARS) { cutByChars = true; break; }
+    blocks.push(block);
+    chars += block.length;
+    included += 1;
+  }
+  if (included === 0) return { markdown: "", turns: 0, truncated: omitted || cutByChars, chars: 0 };
+  const header = `# ${title}\n\n> 会话 ID：\`${sessionId}\` · ${included} 轮 · 导出于 ${new Date().toISOString()}\n`;
+  const notes = [];
+  if (omitted) notes.push(`> 导出已截断：原会话轮次较多，只包含最后 ${included} 轮。`);
+  if (cutByChars) notes.push(`> 导出已截断：内容超出长度上限，只包含前 ${included} 轮。`);
+  const markdown = header + (notes.length > 0 ? "\n" + notes.join("\n") + "\n" : "") + "\n" + blocks.join("\n\n---\n\n") + "\n";
+  return { markdown, turns: included, truncated: omitted || cutByChars, chars: markdown.length };
+}
+
 function apply(ctx) {
   const stores = new Map();
   const chains = new Map();
@@ -2352,6 +2413,14 @@ function apply(ctx) {
         try { await rm(join(recycleRoot(), entry.name), { recursive: true, force: true }); removed += 1; } catch {}
       }
       return { removed };
+    },
+    // ---- 0.7.1：整段会话导出为 Markdown（只读；读不到或空会话返回空串，不打 500） ----
+    async exportSessionMarkdown(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
+      let events;
+      try { events = await eventsOf(sessionId); } catch { events = []; }
+      return exportMarkdownOf(events, sessionId);
     },
     // ---- 0.4.0 分支对比：两条会话逐轮「提问 / 回答」并排对齐，标出共同前缀与分叉轮 ----
     async compareSessions(payload) {

@@ -2713,6 +2713,36 @@ defineCase("0.4.0 分支对比: 逐轮提问/回答提取、共同前缀与分�
   assert.deepEqual(missing.json.value.right.turns, [], "读不到/不存在的会话按空记录处理，不把对比打成 500");
 });
 
+defineCase("0.7.1 会话导出 Markdown: 全文不截断 4000 字、轮次与问答结构、空会话与非法 id", async (env) => {
+  const msg = (turn, text, kind = "user") => ev("user/message", turn * 10, { turn, role: "user", content: [{ type: "text", text }], source: { kind } });
+  const ans = (turn, text, extra = {}) => ev("assistant/message", turn * 10 + 1, { turn, step: 0, ...extra, message: { role: "assistant", content: [{ type: "text", text }] } });
+  const long = "长".repeat(6000);
+  const ws = await env.ws("ws-export");
+  const events = [
+    ev("turn/start", 1, { turn: 1 }), msg(1, "第一个问题"), ans(1, "第一段回答"), ans(1, "第二段回答"), ev("turn/end", 5, { turn: 1, reason: { kind: "completed" } }),
+    ev("turn/start", 6, { turn: 2 }), msg(2, long), ans(2, "被中断的回答", { interrupted: true }), ev("turn/end", 9, { turn: 2, reason: { kind: "interrupted" } })
+  ];
+  const sessions = [mkSession({ id: "s-export-1", cwd: ws, events }), mkSession({ id: "s-export-empty", cwd: ws, events: [] })];
+  const { mock } = await env.start({ sessions });
+  const res = await mock.api("exportSessionMarkdown", { sessionId: "s-export-1" });
+  assert.equal(res.status, 200, await dumpApi("exportSessionMarkdown", res));
+  const v = res.json.value;
+  assert.equal(v.turns, 2);
+  assert.equal(v.truncated, false);
+  assert.ok(v.markdown.startsWith("# 第一个问题\n"), "标题取首条提问");
+  assert.ok(v.markdown.includes("**问：**\n\n第一个问题"), "包含提问");
+  assert.ok(v.markdown.includes("第一段回答\n\n第二段回答"), "同一轮多条回答按段合并");
+  assert.ok(v.markdown.includes(long), "超长提问（6000 字）不得被 4000 字对比上限截断");
+  assert.ok(v.markdown.includes("这一轮的回答被中断"), "中断标记");
+  assert.ok(v.markdown.includes("## 第 1 轮") && v.markdown.includes("## 第 2 轮"));
+  const empty = await mock.api("exportSessionMarkdown", { sessionId: "s-export-empty" });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.json.value.markdown, "");
+  assert.equal(empty.json.value.turns, 0);
+  assert.equal((await mock.api("exportSessionMarkdown", { sessionId: "../evil" })).status, 400);
+  assert.equal((await mock.api("exportSessionMarkdown", {})).status, 400);
+});
+
 // ---------------------------------------------------------------------------
 // Dot: additional isolation-only negative controls. No production data or external calls.
 defineCase("Dot review: damaged manifest cannot be called verified or drill-ready", async (env) => {

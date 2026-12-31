@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-本源码版本 0.7.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+本源码版本 0.7.1：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.7.1 快捷菜单新增「导出会话为 Markdown」：整段会话（问 + 答全文，不截断到 4000 字）一键下载成 `.md`，空会话有提示，超长会话带截断说明。
 
 0.7.0 在存档面板加「全部校验」，一次校验所有存档并按存档标出好坏；校验失败时直接列出原因码与文件路径（最多各 3 条），不用再只看到「缺失 N 个、不一致 M 个」。
 
@@ -74,7 +76,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ```sh
 # 推荐：从 Releases 下载与所需版本对应的 tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.0/dsh-ngplus-0.7.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.1/dsh-ngplus-0.7.1.tgz
 
 # GitHub 源码直装（跟随 main，非固定发布版）
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
@@ -112,6 +114,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 - **回退前先看**：确认条给出「将还原 N 个文件，删除 M 个」、逐文件清单和文本文件的逐行 diff；二进制和超大文件只报大小变化。
 - **轮次读数**：逐轮 token 输入/输出、耗时、改动文件，不引入价表、不显示花费，模型没上报就写「未上报」。
 - **分支对比择优**：同一分叉点的两条分支并排看逐轮问答，默认盲选、揭晓后再采用一条，另一条归档；对比页同时列出两条分支的轮数、token、耗时与改动文件数。
+- **导出会话 Markdown**：快捷菜单一键把当前会话导出为 `.md` 文件（最多 500 轮 / 30 万字符，超出有截断说明）。
 - **存档校验**：单份校验与「全部校验」，逐文件 size/sha256，失败给出原因码与路径。
 - **离线体检（doctor）**：`node scripts/doctor.mjs [--json] [--fix]`，只读检查检查点 / blob / 存档 / 配置，退出码 0 健康、2 有问题。
 - **快捷升级**：带标题的提示词片段（可导出 JSON、导入 JSON / 文本行）、跨会话收藏（回答文本快照，可搜索，一键填入输入框）、自定义快捷动作（点一下直接发送）。
@@ -136,12 +139,12 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 ## 测试
 
-0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 跑轻量门禁；0.7.0 三个宿主全量复跑：
+0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 / 0.7.1 跑轻量门禁；0.7.0 三个宿主全量复跑：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|
 | ZIP 对抗单测 | 27/27 | 27/27 |
-| host 单测（含 M1/M4/M5/M6/M7/M8/M2/M3、0.3.1 稳定性、0.4.0 分支对比、0.6.1 存档安全与插件共存、0.6.4 archiveVerify） | 76/76 | 76/76 |
+| host 单测（含 M1/M4/M5/M6/M7/M8/M2/M3、0.3.1 稳定性、0.4.0 分支对比、0.6.1 存档安全与插件共存、0.6.4 archiveVerify、0.7.1 导出） | 77/77 | 77/77 |
 | 离线体检 doctor 单测 | 14/14 | 14/14 |
 | client 静态守卫 | PASS | PASS |
 | 运行时契约（含 C13 头部槽） | 20/20 | 20/20 |

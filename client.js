@@ -171,6 +171,11 @@ window.__ModuleLoader__.load({
       favNoMatch: "没有匹配的收藏。",
       phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
+      exportSession: "导出会话为 Markdown",
+      exportSessionEmpty: "这个会话还没有可导出的对话。",
+      exportSessionDone: "已导出 {turns} 轮对话，看浏览器下载。",
+      exportSessionDoneTruncated: "已导出 {turns} 轮对话（内容较长，已截断）。",
+      exportSessionFailed: "导出失败：",
       restOn: "开",
       restOff: "关",
       "mood.cheer1": "这轮结束啦，辛苦 ☕",
@@ -417,6 +422,11 @@ window.__ModuleLoader__.load({
       favNoMatch: "No matching favorites.",
       phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
+      exportSession: "Export session as Markdown",
+      exportSessionEmpty: "This session has no messages to export yet.",
+      exportSessionDone: "Exported {turns} turns — check your downloads.",
+      exportSessionDoneTruncated: "Exported {turns} turns (truncated because the session is long).",
+      exportSessionFailed: "Export failed: ",
       restOn: "On",
       restOff: "Off",
       "mood.cheer1": "That turn's done — nice work ☕",
@@ -1446,6 +1456,7 @@ window.__ModuleLoader__.load({
       const [phraseIo, setPhraseIo] = useState(null);
       const [importDraft, setImportDraft] = useState("");
       const [phraseNote, setPhraseNote] = useState(null);
+      const [exportNote, setExportNote] = useState("");
 
       useEffect(() => {
         if (rewindBlocked || view !== "history") return;
@@ -1462,7 +1473,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setEditing(false); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); };
+      const close = () => { setOpen(false); setView("root"); setEditing(false); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       useEffect(() => {
@@ -1565,6 +1576,34 @@ window.__ModuleLoader__.load({
           ? h("span", { className: "ngp-row__hint" }, opts.hint)
           : opts.chevron === false ? null : h("span", { className: "ngp-row__icon" }, h(ChevronRightIcon)));
 
+      // 0.7.1：把当前会话导出成 Markdown 文件（内容由宿主 API 生成，客户端只负责下载）
+      const onExportMd = async () => {
+        if (busy) return;
+        setBusy(true);
+        setFailed(false);
+        setExportNote("");
+        try {
+          const value = await callApi("exportSessionMarkdown", { sessionId });
+          const markdown = typeof value?.markdown === "string" ? value.markdown : "";
+          if (markdown === "") { setExportNote(t("exportSessionEmpty")); return; }
+          const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `ngplus-${String(sessionId).slice(-12)}.md`;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 1000);
+          setExportNote(t(value?.truncated === true ? "exportSessionDoneTruncated" : "exportSessionDone", { turns: value?.turns ?? 0 }));
+        } catch (error) {
+          setExportNote(t("exportSessionFailed") + (error instanceof Error ? error.message : String(error)));
+        } finally {
+          setBusy(false);
+        }
+      };
+
       if (rewindBlocked) return null;
       return h("div", { ref: rootRef, className: "ngp-root", style: { position: "relative", display: "inline-flex", alignItems: "center" } },
         h("button", {
@@ -1591,9 +1630,11 @@ window.__ModuleLoader__.load({
                     menuRow(t("phrasePanel"), () => openView("phrases"), { icon: PhraseIcon }),
                     menuRow(t("quickActions"), () => openView("actions"), { icon: PhraseIcon }),
                     menuRow(t("history"), () => openView("history"), { icon: HistoryIcon }),
-                    menuRow(t("starred"), () => openView("stars"), { icon: StarIcon })),
+                    menuRow(t("starred"), () => openView("stars"), { icon: StarIcon }),
+                    menuRow(t("exportSession"), () => void onExportMd(), { icon: ArchiveIcon, chevron: false, hint: busy ? "…" : undefined, disabled: busy })),
                   h("div", { className: "ngp-menu-group" },
                     menuRow(t("restReminder"), toggleRest, { icon: RestIcon, chevron: false, hint: restOn ? t("restOn") : t("restOff") })),
+                  exportNote !== "" ? h("div", { className: "ngp-note", role: "status" }, exportNote) : null,
                   failed ? h("div", { className: "ngp-note ngp-note--error" }, t("quickActionsRunFailed")) : null)
               : view === "phrases"
                 ? h("div", { className: "ngp-menu__body" },
