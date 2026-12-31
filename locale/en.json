@@ -325,5 +325,9 @@
   "phraseRemove": "Remove this prompt",
   "phraseAddDup": "This prompt already exists.",
   "phraseAddLimit": "The 50-prompt limit is reached — remove some first.",
-  "phraseTagAll": "All"
+  "phraseTagAll": "All",
+  "phraseSortLabel": "Sort",
+  "phraseSortDefault": "Default",
+  "phraseSortRecent": "Recent",
+  "phraseSortMost": "Most used"
 }
