@@ -42,7 +42,7 @@
   "phrasePanel": "Saved prompts",
   "phraseEdit": "Edit",
   "phraseSave": "Save",
-  "phraseEmpty": "No saved prompts, click Edit to add",
+  "phraseEmpty": "No saved prompts — click Add to create one",
   "phraseHint": "One prompt per line",
   "phraseExport": "Export phrases",
   "phraseImport": "Import phrases",
@@ -254,5 +254,16 @@
   "favoriteClickHint": "Click to insert into the current composer",
   "favSearchPlaceholder": "Search title, summary, session id…",
   "favNoMatch": "No matching favorites.",
-  "phraseTitleHint": "One per line; use \"title | text\", or leave the title out to use the beginning of the text"
+  "phraseTitleHint": "One per line; use \"title | text\", or leave the title out to use the beginning of the text",
+  "phraseSearchPlaceholder": "Search title, text, tags…",
+  "phraseNoMatch": "No matching prompts.",
+  "phraseAdd": "Add",
+  "phraseTitleLabel": "Title",
+  "phraseTextLabel": "Text",
+  "phraseTagLabel": "Tags (comma separated)",
+  "phraseTagPlaceholder": "e.g. writing, polish, code",
+  "phraseRemove": "Remove this prompt",
+  "phraseAddDup": "This prompt already exists.",
+  "phraseAddLimit": "The 50-prompt limit is reached — remove some first.",
+  "phraseTagAll": "All"
 }

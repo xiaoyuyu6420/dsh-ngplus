@@ -137,7 +137,7 @@ window.__ModuleLoader__.load({
       phrasePanel: "常用提示词",
       phraseEdit: "编辑",
       phraseSave: "保存",
-      phraseEmpty: "暂无短语，点「编辑」添加",
+      phraseEmpty: "暂无短语，点「新增」添加",
       phraseHint: "每行一条短语",
       phraseExport: "导出片段",
       phraseImport: "导入片段",
@@ -169,6 +169,17 @@ window.__ModuleLoader__.load({
       favoriteClickHint: "点一下填入当前输入框",
       favSearchPlaceholder: "搜索标题、摘要、会话 id…",
       favNoMatch: "没有匹配的收藏。",
+      phraseSearchPlaceholder: "搜索标题、正文、标签…",
+      phraseNoMatch: "没有匹配的提示词。",
+      phraseAdd: "新增",
+      phraseTitleLabel: "标题",
+      phraseTextLabel: "内容",
+      phraseTagLabel: "标签（逗号分隔）",
+      phraseTagPlaceholder: "如：写作、润色、代码",
+      phraseRemove: "删除这条提示词",
+      phraseAddDup: "这条提示词已经存在。",
+      phraseAddLimit: "已达 50 条上限，先删几条再新增。",
+      phraseTagAll: "全部",
       phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
       exportSession: "导出会话为 Markdown",
@@ -391,7 +402,7 @@ window.__ModuleLoader__.load({
       phrasePanel: "Saved prompts",
       phraseEdit: "Edit",
       phraseSave: "Save",
-      phraseEmpty: "No saved prompts, click Edit to add",
+      phraseEmpty: "No saved prompts — click Add to create one",
       phraseHint: "One prompt per line",
       phraseExport: "Export phrases",
       phraseImport: "Import phrases",
@@ -423,6 +434,17 @@ window.__ModuleLoader__.load({
       favoriteClickHint: "Click to insert into the current composer",
       favSearchPlaceholder: "Search title, summary, session id…",
       favNoMatch: "No matching favorites.",
+      phraseSearchPlaceholder: "Search title, text, tags…",
+      phraseNoMatch: "No matching prompts.",
+      phraseAdd: "Add",
+      phraseTitleLabel: "Title",
+      phraseTextLabel: "Text",
+      phraseTagLabel: "Tags (comma separated)",
+      phraseTagPlaceholder: "e.g. writing, polish, code",
+      phraseRemove: "Remove this prompt",
+      phraseAddDup: "This prompt already exists.",
+      phraseAddLimit: "The 50-prompt limit is reached — remove some first.",
+      phraseTagAll: "All",
       phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
       exportSession: "Export session as Markdown",
@@ -839,23 +861,46 @@ window.__ModuleLoader__.load({
       }
       return { title: raw.slice(0, 18), text: raw };
     }
+    // 0.7.3：标签清洗。中英文逗号都接受；逐条 trim、去空、去重；最多 6 个，每个最长 16 字。
+    function cleanPhraseTags(raw) {
+      const parts = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,，]/) : [];
+      const seen = new Set();
+      const out = [];
+      for (const part of parts) {
+        const tag = typeof part === "string" ? part.trim() : "";
+        if (tag === "" || seen.has(tag)) continue;
+        seen.add(tag);
+        out.push(tag.slice(0, 16));
+        if (out.length >= 6) break;
+      }
+      return out;
+    }
     function loadPhraseObjects() {
       const arr = readStore(PHRASES_V2_KEY, null);
       const legacy = arr === null ? readStore(PHRASES_KEY, []) : arr;
       if (!Array.isArray(legacy)) return [];
       return legacy.map((it) => {
-        if (typeof it === "string") return parsePhraseLine(it);
+        if (typeof it === "string") {
+          const p = parsePhraseLine(it);
+          return p === null ? null : { title: p.title, text: p.text, tags: [] };
+        }
         if (it !== null && typeof it === "object" && typeof it.text === "string" && it.text.trim() !== "") {
           const text = it.text.trim();
           const title = typeof it.title === "string" && it.title.trim() !== "" ? it.title.trim().slice(0, 40) : text.slice(0, 18);
-          return { title, text };
+          return { title, text, tags: cleanPhraseTags(it.tags) };
         }
         return null;
       }).filter(Boolean).slice(0, 50);
     }
-    function savePhraseObjects(list) { writeStore(PHRASES_V2_KEY, list.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`)); }
+    function savePhraseObjects(list) {
+      writeStore(PHRASES_V2_KEY, list.map((p) => {
+        const entry = { title: p.title, text: p.text };
+        if (Array.isArray(p.tags) && p.tags.length > 0) entry.tags = p.tags;
+        return entry;
+      }));
+    }
     // 0.6.4：导入片段。接受 JSON 数组（每项 title/text，title 可缺省）或纯文本行；
-    // 校验规则与 parsePhraseLine 一致：非空、字符串、trim、标题截到 40 字。
+    // 校验规则与 parsePhraseLine 一致：非空、字符串、trim、标题截到 40 字；tags 按同一套规则清洗。
     function parsePhraseImport(raw) {
       let parsed;
       try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
@@ -867,12 +912,12 @@ window.__ModuleLoader__.load({
           const text = typeof it.text === "string" ? it.text.trim() : "";
           if (text === "") continue;
           const title = typeof it.title === "string" && it.title.trim() !== "" ? it.title.trim().slice(0, 40) : text.slice(0, 18);
-          picked.push({ title, text });
+          picked.push({ title, text, tags: cleanPhraseTags(it.tags) });
         }
       } else {
         for (const line of raw.split("\n")) {
           const p = parsePhraseLine(line);
-          if (p !== null) picked.push(p);
+          if (p !== null) picked.push({ title: p.title, text: p.text, tags: [] });
         }
       }
       return picked;
@@ -1445,8 +1490,9 @@ window.__ModuleLoader__.load({
       const mood = useCompanion(ctx, sessionId, t, !rewindBlocked);
       const [open, setOpen] = useState(false);
       const [view, setView] = useState("root");
-      const [editing, setEditing] = useState(false);
-      const [draft, setDraft] = useState("");
+      const [phraseQuery, setPhraseQuery] = useState("");
+      const [phraseTag, setPhraseTag] = useState("");
+      const [phraseForm, setPhraseForm] = useState(null);
       const [phrases, setPhrases] = useState(loadPhrases);
       const [actions, setActions] = useState(loadQuickActions);
       const [actionEditing, setActionEditing] = useState(false);
@@ -1479,7 +1525,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setEditing(false); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); };
+      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       useEffect(() => {
@@ -1494,19 +1540,48 @@ window.__ModuleLoader__.load({
         if (v === "history") { setItems([]); setHistoryStatus("loading"); }
         if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); setFavQuery(""); }
         if (v === "actions") setActions(loadQuickActions());
-        setEditing(false);
         setActionEditing(false);
         setPhraseIo(null);
         setImportDraft("");
         setPhraseNote(null);
+        setPhraseQuery("");
+        setPhraseTag("");
+        setPhraseForm(null);
         setView(v);
       };
       const insert = (text) => { void setDraftOn(ctx, sessionId, text); close(); };
-      const save = () => {
-        const next = draft.split("\n").map(parsePhraseLine).filter(Boolean).slice(0, PHRASE_LIMIT);
+      // 0.7.3：单条新增 / 编辑表单；标签在保存时统一走 cleanPhraseTags 清洗。
+      const openAddPhrase = () => { setPhraseNote(null); setPhraseForm({ index: null, title: "", text: "", tags: "" }); };
+      const openEditPhrase = (p, i) => { setPhraseNote(null); setPhraseForm({ index: i, title: p.title, text: p.text, tags: p.tags.join(", ") }); };
+      const closePhraseForm = () => setPhraseForm(null);
+      const savePhraseFromForm = () => {
+        if (phraseForm === null) return;
+        const text = phraseForm.text.trim();
+        if (text === "") return;
+        const title = phraseForm.title.trim().slice(0, 40) || text.slice(0, 18);
+        const tags = cleanPhraseTags(phraseForm.tags);
+        const entry = { title, text, tags };
+        if (phraseForm.index !== null) {
+          const next = phrases.slice();
+          next[phraseForm.index] = entry;
+          savePhraseObjects(next);
+          setPhrases(next);
+        } else {
+          const key = `${title}\u0000${text}`;
+          const seen = new Set(phrases.map((p) => `${p.title}\u0000${p.text}`));
+          if (seen.has(key)) { setPhraseNote({ tone: "error", text: t("phraseAddDup") }); return; }
+          if (phrases.length >= PHRASE_LIMIT) { setPhraseNote({ tone: "error", text: t("phraseAddLimit") }); return; }
+          const merged = phrases.concat([entry]);
+          savePhraseObjects(merged);
+          setPhrases(merged);
+        }
+        setPhraseForm(null);
+      };
+      const removePhrase = (i) => {
+        const next = phrases.slice();
+        next.splice(i, 1);
         savePhraseObjects(next);
         setPhrases(next);
-        setEditing(false);
       };
       const saveActions = () => {
         const next = actionDraft.split("\n").map((line) => {
@@ -1540,7 +1615,21 @@ window.__ModuleLoader__.load({
           || sid.includes(favQueryLc)
           || sid.slice(0, 8).includes(favQueryLc);
       });
-      const phraseExportJson = () => JSON.stringify(phrases.map((p) => ({ title: p.title, text: p.text })), null, 2);
+      // 0.7.3：标题 / 正文 / 标签大小写不敏感过滤；标签 chips 单选，与搜索组合生效。
+      const phraseQueryLc = phraseQuery.trim().toLowerCase();
+      const visiblePhrases = phrases.filter((p) => {
+        if (phraseTag !== "" && !(p.tags ?? []).includes(phraseTag)) return false;
+        if (phraseQueryLc === "") return true;
+        return p.title.toLowerCase().includes(phraseQueryLc)
+          || p.text.toLowerCase().includes(phraseQueryLc)
+          || (p.tags ?? []).some((tg) => tg.toLowerCase().includes(phraseQueryLc));
+      });
+      const phraseAllTags = [...new Set(phrases.flatMap((p) => p.tags ?? []))].sort();
+      const phraseExportJson = () => JSON.stringify(phrases.map((p) => {
+        const entry = { title: p.title, text: p.text };
+        if (p.tags.length > 0) entry.tags = p.tags;
+        return entry;
+      }), null, 2);
       const onCopyExport = async () => {
         const ok = await runGuarded(() => copyText(phraseExportJson()));
         setPhraseNote(ok.ok && ok.value === true ? { tone: "info", text: t("copyDone") } : { tone: "error", text: t("copyFailed") });
@@ -1619,13 +1708,7 @@ window.__ModuleLoader__.load({
           onClick: () => { if (open) close(); else { setOpen(true); setView("root"); } }
         }, h("span", null, t("quickMenu")), h("span", { className: "ngp-trigger__caret" }, "▾")),
         open ? h("div", { className: "ngp-menu" },
-          editing
-            ? h("div", { className: "ngp-menu__body" },
-                h("textarea", { className: "ngp-input ngp-input--area", value: draft, onChange: (e) => setDraft(e.target.value), placeholder: t("phraseTitleHint") }),
-                h("div", { className: "ngp-foot" },
-                  h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: save }, t("phraseSave")),
-                  h("button", { type: "button", className: "ngp-tbtn", onClick: () => setEditing(false) }, t("cancel"))))
-            : view === "root"
+          view === "root"
               ? h("div", null,
                   h("div", { className: "ngp-menu-group" },
                     menuRow(t("continueBtn"), () => void doContinue(), { icon: ContinueIcon, chevron: false, hint: busy ? "…" : "⏎", disabled: busy })),
@@ -1662,16 +1745,35 @@ window.__ModuleLoader__.load({
                             h("div", { className: "ngp-foot" },
                               h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: onImportPhrases }, t("phraseImport")),
                               h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo(null); setImportDraft(""); setPhraseNote(null); } }, t("cancel"))))
-                        : h("div", null,
-                            phrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("phraseEmpty")) : null,
-                            phrases.map((p) => h("button", { key: `${p.title}-${p.text.slice(0, 12)}`, type: "button", className: "ngp-row", title: p.text, onClick: () => insert(p.text) },
-                              h("span", { className: "ngp-row__label" }, p.title),
-                              h("span", { className: "ngp-row__hint" }, p.text.slice(0, 24) + (p.text.length > 24 ? "…" : "")))),
-                            phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
-                            h("div", { className: "ngp-foot ngp-foot--spaced" },
-                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setDraft(phrases.map((p) => `${p.title} | ${p.text.replace(/\n+/g, " ")}`).join("\n")); setEditing(true); } }, t("phraseEdit")),
-                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("export"); setPhraseNote(null); } }, t("phraseExport")),
-                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("import"); setImportDraft(""); setPhraseNote(null); } }, t("phraseImport")))))
+                        : phraseForm !== null
+                          ? h("div", { className: "ngp-menu__body" },
+                              h("label", { className: "ngp-form-label" }, t("phraseTitleLabel")),
+                              h("input", { className: "ngp-input", value: phraseForm.title, placeholder: t("phraseTitleLabel"), onChange: (e) => setPhraseForm({ ...phraseForm, title: e.target.value }) }),
+                              h("label", { className: "ngp-form-label" }, t("phraseTextLabel")),
+                              h("textarea", { className: "ngp-input ngp-input--area", rows: 4, value: phraseForm.text, placeholder: t("phraseTextLabel"), onChange: (e) => setPhraseForm({ ...phraseForm, text: e.target.value }) }),
+                              h("label", { className: "ngp-form-label" }, t("phraseTagLabel")),
+                              h("input", { className: "ngp-input", value: phraseForm.tags, placeholder: t("phraseTagPlaceholder"), "aria-label": t("phraseTagLabel"), onChange: (e) => setPhraseForm({ ...phraseForm, tags: e.target.value }) }),
+                              phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
+                              h("div", { className: "ngp-foot" },
+                                h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: phraseForm.text.trim() === "", onClick: savePhraseFromForm }, t("phraseSave")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: closePhraseForm }, t("cancel"))))
+                          : h("div", null,
+                              h("input", { type: "search", className: "ngp-input", value: phraseQuery, placeholder: t("phraseSearchPlaceholder"), "aria-label": t("phraseSearchPlaceholder"), onChange: (e) => setPhraseQuery(e.target.value) }),
+                              phraseAllTags.length > 0 ? h("div", { className: "ngp-chip-row" },
+                                h("button", { type: "button", className: `ngp-chip${phraseTag === "" ? " ngp-chip--active" : ""}`, onClick: () => setPhraseTag("") }, t("phraseTagAll")),
+                                ...phraseAllTags.map((tag) => h("button", { type: "button", className: `ngp-chip${phraseTag === tag ? " ngp-chip--active" : ""}`, onClick: () => setPhraseTag(tag) }, tag))) : null,
+                              visiblePhrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, phrases.length === 0 ? t("phraseEmpty") : t("phraseNoMatch")) : null,
+                              visiblePhrases.map((p, i) => h("div", { key: `${p.title}-${p.text.slice(0, 12)}`, className: "ngp-fav" },
+                                h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => insert(p.text) },
+                                  h("span", { className: "ngp-row__label" }, p.title),
+                                  p.tags.length > 0 ? h("span", { className: "ngp-row__hint" }, p.tags.join("、")) : null),
+                                h("button", { type: "button", className: "ngp-tbtn", title: t("phraseEdit"), "aria-label": t("phraseEdit"), onClick: () => openEditPhrase(p, i) }, t("phraseEdit")),
+                                h("button", { type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("phraseRemove"), "aria-label": t("phraseRemove"), onClick: () => removePhrase(i) }, "×"))),
+                              phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
+                              h("div", { className: "ngp-foot ngp-foot--spaced" },
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: openAddPhrase }, t("phraseAdd")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("export"); setPhraseNote(null); } }, t("phraseExport")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("import"); setImportDraft(""); setPhraseNote(null); } }, t("phraseImport")))))
               : view === "actions"
                 ? h("div", { className: "ngp-menu__body", "data-dsh-ngplus-actions-view": "1" },
                     menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
@@ -2977,6 +3079,11 @@ window.__ModuleLoader__.load({
             ".ngp-fav__main{flex:1;min-width:0;text-align:left}",
             ".ngp-fav__label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
             ".ngp-fav__remove{flex:none;padding:4px 7px;line-height:1}",
+            ".ngp-chip-row{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px}",
+            ".ngp-chip{display:inline-flex;align-items:center;border:1px solid var(--ngp-border);background:transparent;color:var(--ngp-txt-2);padding:3px 9px;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-xs);line-height:1;cursor:pointer;white-space:nowrap}",
+            ".ngp-chip:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}",
+            ".ngp-chip--active{background:var(--ngp-txt-1);border-color:var(--ngp-txt-1);color:var(--ngp-surface-1)}",
+            ".ngp-form-label{display:block;padding:6px 0 2px;font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}",
             ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid var(--ngp-border)}",
             ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
             ".ngp-lin-list{display:flex;flex-direction:column;gap:2px}",
