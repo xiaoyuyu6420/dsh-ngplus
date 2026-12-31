@@ -163,6 +163,15 @@ window.__ModuleLoader__.load({
       quickActionsHint: "每行一条：名称 = 要发送的内容",
       quickActionsEdit: "编辑动作",
       quickActionsRunFailed: "发送失败，请再试一次",
+      actionExport: "导出动作",
+      actionImport: "导入动作",
+      actionExportHint: "下面是当前动作的 JSON，可手动复制，或点「复制」",
+      actionImportHint: "粘贴 JSON 数组（或 { \"actions\": [...] }），或每行一条：名称 = 内容",
+      actionImportEmpty: "先粘贴要导入的内容。",
+      actionImportBadJson: "内容既不是 JSON 数组，也没法按纯文本解析。",
+      actionImportNoValid: "没有可导入的有效条目。",
+      actionImportDone: "已导入 {added} 条；跳过重复 {dups} 条，超长截断 {truncated} 条，超出上限丢弃 {dropped} 条。",
+      actionCountHint: "已配置 {count} / {limit}",
       favoriteAll: "跨会话收藏",
       favoriteItem: "{sid} · 第 {turn} 轮",
       favoriteRemove: "移除收藏",
@@ -474,6 +483,15 @@ window.__ModuleLoader__.load({
       quickActionsHint: "One per line: name = text to send",
       quickActionsEdit: "Edit actions",
       quickActionsRunFailed: "Could not send — try again",
+      actionExport: "Export actions",
+      actionImport: "Import actions",
+      actionExportHint: "JSON for the current actions below; copy it manually or hit Copy",
+      actionImportHint: "Paste a JSON array (or { \"actions\": [...] }), or one action per line: name = text",
+      actionImportEmpty: "Paste something to import first.",
+      actionImportBadJson: "Not a JSON array, and it could not be parsed as plain text.",
+      actionImportNoValid: "No valid entries found.",
+      actionImportDone: "Imported {added}; skipped {dups} duplicates, truncated {truncated} over the length limit, dropped {dropped} over the limit.",
+      actionCountHint: "{count} / {limit} actions",
       favoriteAll: "Favorites across sessions",
       favoriteItem: "{sid} · turn {turn}",
       favoriteRemove: "Remove favorite",
@@ -1015,6 +1033,9 @@ window.__ModuleLoader__.load({
     const FAVORITES_LIMIT = 100;
     const FAVORITE_TEXT_MAX = 4000;
     const QUICK_ACTIONS_KEY = "dsh-ngplus.quickActions.v1";
+    const QUICK_ACTIONS_LIMIT = 20;
+    const QUICK_ACTION_NAME_MAX = 40;
+    const QUICK_ACTION_TEXT_MAX = 4000;
     const PHRASES_V2_KEY = "dsh-ngplus.phrases.v1";
     function loadFavorites() {
       const arr = readStore(FAVORITES_KEY, []);
@@ -1044,12 +1065,12 @@ window.__ModuleLoader__.load({
           return text !== "" ? { label: text.slice(0, 12), text } : null;
         }
         if (it !== null && typeof it === "object" && typeof it.label === "string" && typeof it.text === "string" && it.label.trim() !== "" && it.text.trim() !== "") {
-          return { label: it.label.trim().slice(0, 30), text: it.text.trim().slice(0, 4000) };
+          return { label: it.label.trim().slice(0, QUICK_ACTION_NAME_MAX), text: it.text.trim().slice(0, QUICK_ACTION_TEXT_MAX) };
         }
         return null;
-      }).filter(Boolean).slice(0, 20);
+      }).filter(Boolean).slice(0, QUICK_ACTIONS_LIMIT);
     }
-    function saveQuickActions(arr) { writeStore(QUICK_ACTIONS_KEY, arr.slice(0, 20)); }
+    function saveQuickActions(arr) { writeStore(QUICK_ACTIONS_KEY, arr.slice(0, QUICK_ACTIONS_LIMIT)); }
     function parsePhraseLine(line) {
       const raw = String(line ?? "").trim();
       if (raw === "") return null;
@@ -1150,6 +1171,47 @@ window.__ModuleLoader__.load({
         for (const it of items) {
           if (it === null || typeof it !== "object") continue;
           pushItem(it.text, it.sessionId, it.turn);
+        }
+      }
+      return picked;
+    }
+    // 0.7.6：快捷动作导入。接受 JSON 数组 [{ name, text }]、{ actions: [...] } 包装对象，
+    // 或纯文本行「名称 = 内容」（全角 ＝ 同样接受，按第一个等号切分）。
+    // 逐条 trim、缺名称/缺内容丢弃；名称截到 40 字、内容截到 4000 字并打 truncated 标记；其余字段忽略。
+    function parseQuickActionsImport(raw) {
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
+      let items;
+      if (Array.isArray(parsed)) items = parsed;
+      else if (parsed !== null && typeof parsed === "object" && Array.isArray(parsed.actions)) items = parsed.actions;
+      else if (parsed === undefined) items = null;
+      else throw new Error("not a quick-action array");
+      const picked = [];
+      const pushItem = (name, text) => {
+        const cleanName = typeof name === "string" ? name.trim() : "";
+        const cleanText = typeof text === "string" ? text.trim() : "";
+        if (cleanName === "" || cleanText === "") return;
+        const truncated = cleanName.length > QUICK_ACTION_NAME_MAX || cleanText.length > QUICK_ACTION_TEXT_MAX;
+        picked.push({
+          name: cleanName.slice(0, QUICK_ACTION_NAME_MAX),
+          text: cleanText.slice(0, QUICK_ACTION_TEXT_MAX),
+          truncated
+        });
+      };
+      if (items === null) {
+        for (const line of raw.split("\n")) {
+          const clean = String(line ?? "").trim();
+          if (clean === "") continue;
+          const eq = clean.indexOf("=");
+          const full = clean.indexOf("＝");
+          const idx = eq < 0 ? full : full < 0 ? eq : Math.min(eq, full);
+          if (idx <= 0) continue;
+          pushItem(clean.slice(0, idx), clean.slice(idx + 1));
+        }
+      } else {
+        for (const it of items) {
+          if (it === null || typeof it !== "object") continue;
+          pushItem(it.name ?? it.label, it.text);
         }
       }
       return picked;
@@ -1729,6 +1791,9 @@ window.__ModuleLoader__.load({
       const [actions, setActions] = useState(loadQuickActions);
       const [actionEditing, setActionEditing] = useState(false);
       const [actionDraft, setActionDraft] = useState("");
+      const [actionIo, setActionIo] = useState(null);
+      const [actionImportDraft, setActionImportDraft] = useState("");
+      const [actionNote, setActionNote] = useState(null);
       const [favs, setFavs] = useState(loadFavorites);
       const [items, setItems] = useState([]);
       const [historyStatus, setHistoryStatus] = useState("idle");
@@ -1760,7 +1825,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); };
+      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); setActionIo(null); setActionImportDraft(""); setActionNote(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       useEffect(() => {
@@ -1776,6 +1841,9 @@ window.__ModuleLoader__.load({
         if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); setFavQuery(""); }
         if (v === "actions") setActions(loadQuickActions());
         setActionEditing(false);
+        setActionIo(null);
+        setActionImportDraft("");
+        setActionNote(null);
         setPhraseIo(null);
         setImportDraft("");
         setPhraseNote(null);
@@ -1828,8 +1896,8 @@ window.__ModuleLoader__.load({
           const idx = raw.indexOf("=");
           const label = idx > 0 ? raw.slice(0, idx).trim() : raw.slice(0, 12);
           const text = idx > 0 ? raw.slice(idx + 1).trim() : raw;
-          return label !== "" && text !== "" ? { label: label.slice(0, 30), text: text.slice(0, 4000) } : null;
-        }).filter(Boolean).slice(0, 20);
+          return label !== "" && text !== "" ? { label: label.slice(0, QUICK_ACTION_NAME_MAX), text: text.slice(0, QUICK_ACTION_TEXT_MAX) } : null;
+        }).filter(Boolean).slice(0, QUICK_ACTIONS_LIMIT);
         saveQuickActions(next);
         setActions(next);
         setActionEditing(false);
@@ -1932,6 +2000,39 @@ window.__ModuleLoader__.load({
         setFavImportDraft("");
         setFavIo(null);
         setFavNote({ tone: "info", text: t("favImportDone", { added, dups, truncated, dropped }) });
+      };
+      // 0.7.6：快捷动作导出。只输出 name / text，不落内部 label 等字段。
+      const actionExportJson = () => JSON.stringify(actions.map((a) => ({ name: a.label, text: a.text })), null, 2);
+      const onCopyActionExport = async () => {
+        const ok = await runGuarded(() => copyText(actionExportJson()));
+        setActionNote(ok.ok && ok.value === true
+          ? { tone: "info", text: t("copyDone") }
+          : { tone: "error", text: t("copyFailed") });
+      };
+      const onImportActions = () => {
+        const raw = actionImportDraft.trim();
+        if (raw === "") { setActionNote({ tone: "error", text: t("actionImportEmpty") }); return; }
+        let picked;
+        try { picked = parseQuickActionsImport(raw); } catch { picked = null; }
+        if (picked === null) { setActionNote({ tone: "error", text: t("actionImportBadJson") }); return; }
+        if (picked.length === 0) { setActionNote({ tone: "error", text: t("actionImportNoValid") }); return; }
+        const seen = new Set(actions.map((a) => `${a.label}\u0000${a.text}`));
+        const merged = actions.slice();
+        let added = 0; let dups = 0; let dropped = 0; let truncated = 0;
+        for (const p of picked) {
+          if (p.truncated) truncated += 1;
+          const key = `${p.name}\u0000${p.text}`;
+          if (seen.has(key)) { dups += 1; continue; }
+          if (merged.length >= QUICK_ACTIONS_LIMIT) { dropped += 1; continue; }
+          seen.add(key);
+          merged.push({ label: p.name, text: p.text });
+          added += 1;
+        }
+        saveQuickActions(merged);
+        setActions(merged);
+        setActionImportDraft("");
+        setActionIo(null);
+        setActionNote({ tone: "info", text: t("actionImportDone", { added, dups, truncated, dropped }) });
       };
 
       const menuRow = (label, onClick, opts = {}) => h("button", {
@@ -2052,19 +2153,43 @@ window.__ModuleLoader__.load({
               : view === "actions"
                 ? h("div", { className: "ngp-menu__body", "data-dsh-ngplus-actions-view": "1" },
                     menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
-                    actionEditing
+                    actionIo === "export"
                       ? h("div", { className: "ngp-menu__body" },
-                          h("textarea", { className: "ngp-input ngp-input--area", value: actionDraft, rows: 4, onChange: (e) => setActionDraft(e.target.value), placeholder: t("quickActionsHint") }),
+                          menuRow(t("quickBack"), () => { setActionIo(null); setActionNote(null); }, { icon: ChevronLeftIcon, chevron: false }),
+                          h("div", { className: "ngp-note" }, t("actionExportHint")),
+                          h("textarea", { className: "ngp-input ngp-input--area", rows: 8, readOnly: true, value: actionExportJson() }),
+                          actionNote !== null ? h("div", { className: actionNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, actionNote.text) : null,
                           h("div", { className: "ngp-foot" },
-                            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: saveActions }, t("phraseSave")),
-                            h("button", { type: "button", className: "ngp-tbtn", onClick: () => setActionEditing(false) }, t("cancel"))))
-                      : h("div", null,
-                          actions.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("quickActionsEmpty")) : null,
-                          actions.map((a) => h("button", { key: `${a.label}-${a.text.slice(0, 8)}`, type: "button", className: "ngp-row", disabled: busy, title: a.text, onClick: () => void doSend(a.text) },
-                            h("span", { className: "ngp-row__label" }, a.label),
-                            h("span", { className: "ngp-row__hint" }, a.text.slice(0, 24) + (a.text.length > 24 ? "…" : "")))),
-                          h("div", { className: "ngp-foot ngp-foot--spaced" },
-                            h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-actions-edit": "1", onClick: () => { setActionDraft(actions.map((a) => `${a.label} = ${a.text}`).join("\n")); setActionEditing(true); } }, t("quickActionsEdit")))))
+                            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: () => void onCopyActionExport() }, t("phraseCopy")),
+                            h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setActionIo(null); setActionNote(null); } }, t("cancel"))))
+                      : actionIo === "import"
+                        ? h("div", { className: "ngp-menu__body" },
+                            menuRow(t("quickBack"), () => { setActionIo(null); setActionImportDraft(""); setActionNote(null); }, { icon: ChevronLeftIcon, chevron: false }),
+                            h("div", { className: "ngp-note" }, t("actionImportHint")),
+                            h("textarea", { className: "ngp-input ngp-input--area", rows: 8, value: actionImportDraft, onChange: (e) => setActionImportDraft(e.target.value), placeholder: t("actionImportHint") }),
+                            actionNote !== null ? h("div", { className: actionNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, actionNote.text) : null,
+                            h("div", { className: "ngp-foot" },
+                              h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: onImportActions }, t("actionImport")),
+                              h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setActionIo(null); setActionImportDraft(""); setActionNote(null); } }, t("cancel"))))
+                        : actionEditing
+                          ? h("div", { className: "ngp-menu__body" },
+                              h("textarea", { className: "ngp-input ngp-input--area", value: actionDraft, rows: 4, onChange: (e) => setActionDraft(e.target.value), placeholder: t("quickActionsHint") }),
+                              h("div", { className: "ngp-foot" },
+                                h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: saveActions }, t("phraseSave")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => setActionEditing(false) }, t("cancel"))))
+                          : h("div", null,
+                              h("div", { className: "ngp-menu-empty" },
+                                h("span", null, t("quickActions")),
+                                h("span", { className: "ngp-row__hint" }, t("actionCountHint", { count: actions.length, limit: QUICK_ACTIONS_LIMIT }))),
+                              actions.length === 0 ? h("div", { className: "ngp-menu-empty" }, t("quickActionsEmpty")) : null,
+                              actions.map((a) => h("button", { key: `${a.label}-${a.text.slice(0, 8)}`, type: "button", className: "ngp-row", disabled: busy, title: a.text, onClick: () => void doSend(a.text) },
+                                h("span", { className: "ngp-row__label" }, a.label),
+                                h("span", { className: "ngp-row__hint" }, a.text.slice(0, 24) + (a.text.length > 24 ? "…" : "")))),
+                              actionNote !== null ? h("div", { className: actionNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, actionNote.text) : null,
+                              h("div", { className: "ngp-foot ngp-foot--spaced" },
+                                h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-actions-edit": "1", onClick: () => { setActionDraft(actions.map((a) => `${a.label} = ${a.text}`).join("\n")); setActionEditing(true); setActionIo(null); } }, t("quickActionsEdit")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setActionIo("export"); setActionEditing(false); setActionNote(null); } }, t("actionExport")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setActionIo("import"); setActionImportDraft(""); setActionEditing(false); setActionNote(null); } }, t("actionImport")))))
                 : view === "history"
                   ? h("div", { className: "ngp-menu__body" },
                       menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
