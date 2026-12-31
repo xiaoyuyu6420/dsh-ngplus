@@ -266,6 +266,10 @@ window.__ModuleLoader__.load({
       compareShared: "前 {n} 轮提问相同",
       compareDiverge: "从第 {n} 轮开始不同",
       compareIdentical: "两条会话当前记录一致，没有分叉后的新内容",
+      compareUsageLine: "{turns} 轮 · 入 {input} · 出 {output} · 耗时 {dur} · 改动 {files}",
+      compareUsageNoTokens: "{turns} 轮 · token 未上报 · 耗时 {dur} · 改动 {files}",
+      compareTurnMeta: "耗时 {dur} · 入 {input} / 出 {output} · 改动 {files}",
+      compareTurnNoTokens: "耗时 {dur} · token 未上报 · 改动 {files}",
       comparePickHint: "点节点选择两条要对比的分支（最多两条）",
       comparePickBad: "请选择两条不同的分支",
       comparePrompt: "问",
@@ -492,6 +496,10 @@ window.__ModuleLoader__.load({
       compareShared: "First {n} prompts are identical",
       compareDiverge: "Diverges from turn {n}",
       compareIdentical: "Both sessions currently have identical records — nothing diverged yet",
+      compareUsageLine: "{turns} turns · in {input} · out {output} · took {dur} · {files} files changed",
+      compareUsageNoTokens: "{turns} turns · token usage not reported · took {dur} · {files} files changed",
+      compareTurnMeta: "took {dur} · in {input} / out {output} · {files} files changed",
+      compareTurnNoTokens: "took {dur} · token usage not reported · {files} files changed",
       comparePickHint: "Click nodes to pick two branches to compare (max 2)",
       comparePickBad: "Pick two different branches",
       comparePrompt: "Q",
@@ -2100,6 +2108,8 @@ window.__ModuleLoader__.load({
       const [cmpError, setCmpError] = useState("");
       const [blind, setBlind] = useState(true);
       const [adopting, setAdopting] = useState(false);
+      const [cmpRead, setCmpRead] = useState({ left: null, right: null });
+      const cmpSeqRef = useRef(0);
       const mountedRef = useRef(true);
       const anchorRef = useRef(null);
       const floatRef = useRef(null);
@@ -2193,15 +2203,41 @@ window.__ModuleLoader__.load({
         }
       };
 
+      // 0.6.2：对比时顺带读两条分支的时间线读数（耗时 / token / 改动文件）；读不到就不显示，不影响正面对比
       const runCompare = async (leftId, rightId) => {
         setCmpError("");
         setCompare(null);
-        try {
-          const value = await callApi("compareSessions", { leftSessionId: leftId, rightSessionId: rightId });
-          if (mountedRef.current) setCompare(value ?? null);
-        } catch (err) {
-          if (mountedRef.current) setCmpError(err instanceof Error ? err.message : String(err));
+        setCmpRead({ left: null, right: null });
+        const seq = ++cmpSeqRef.current;
+        const [cmpRes, leftRes, rightRes] = await Promise.allSettled([
+          callApi("compareSessions", { leftSessionId: leftId, rightSessionId: rightId }),
+          callApi("timeline", { sessionId: leftId }),
+          callApi("timeline", { sessionId: rightId })
+        ]);
+        if (!mountedRef.current || seq !== cmpSeqRef.current) return;
+        if (cmpRes.status === "fulfilled") setCompare(cmpRes.value ?? null);
+        else setCmpError(cmpRes.reason instanceof Error ? cmpRes.reason.message : String(cmpRes.reason));
+        setCmpRead({
+          left: leftRes.status === "fulfilled" ? (leftRes.value ?? null) : null,
+          right: rightRes.status === "fulfilled" ? (rightRes.value ?? null) : null
+        });
+      };
+      const readOf = (tl) => {
+        if (tl === null || typeof tl !== "object" || !Array.isArray(tl.turns)) return null;
+        const byTurn = new Map();
+        let duration = 0; let input = 0; let output = 0; let files = 0; let anyUsage = false;
+        for (const row of tl.turns) {
+          if (row === null || typeof row !== "object") continue;
+          byTurn.set(row.turn, row);
+          if (typeof row.durationMs === "number" && Number.isFinite(row.durationMs)) duration += row.durationMs;
+          files += Number.isInteger(row.changedFiles?.total) ? row.changedFiles.total : 0;
+          if (row.usageReported === true && row.tokens !== null && typeof row.tokens === "object") {
+            anyUsage = true;
+            input += Number.isFinite(row.tokens.input) ? row.tokens.input : 0;
+            output += Number.isFinite(row.tokens.output) ? row.tokens.output : 0;
+          }
         }
+        return { byTurn, duration, input, output, files, anyUsage, count: tl.turns.length };
       };
 
       const togglePick = (node) => {
@@ -2388,21 +2424,39 @@ window.__ModuleLoader__.load({
               (compare.sharedTurns ?? 0) > 0 ? T("compareShared", { n: compare.sharedTurns }) : "",
               compare.divergenceTurn !== null && compare.divergenceTurn !== undefined ? T("compareDiverge", { n: compare.divergenceTurn }) : ""
             ].filter(Boolean).join(" · ");
-        const turnCell = (side, row, other) => {
+        const turnCell = (side, row, other, read) => {
           if (row === undefined) {
             return h("div", { key: `${side}-${other?.turn ?? "none"}`, className: "ngp-cmp-turn ngp-cmp-turn--empty" }, T("compareEmpty"));
           }
           const prompt = typeof row.prompt === "string" ? row.prompt : "";
           const reply = typeof row.reply === "string" ? row.reply : "";
+          const metaRow = read?.byTurn.get(row.turn);
+          const metaText = metaRow === undefined ? "" : (metaRow.usageReported === true && metaRow.tokens !== null && typeof metaRow.tokens === "object"
+            ? T("compareTurnMeta", {
+                dur: typeof metaRow.durationMs === "number" ? fmtDuration(metaRow.durationMs) : "—",
+                input: fmtCount(metaRow.tokens.input), output: fmtCount(metaRow.tokens.output),
+                files: Number.isInteger(metaRow.changedFiles?.total) ? metaRow.changedFiles.total : 0
+              })
+            : T("compareTurnNoTokens", {
+                dur: typeof metaRow.durationMs === "number" ? fmtDuration(metaRow.durationMs) : "—",
+                files: Number.isInteger(metaRow.changedFiles?.total) ? metaRow.changedFiles.total : 0
+              }));
           return h("div", { key: `${side}-${row.turn}`, className: "ngp-cmp-turn", "data-dsh-ngplus-compare-turn": String(row.turn) },
             h("div", { className: "ngp-cmp-tno" }, T("timelineTurn", { n: row.turn })),
+            metaText !== "" ? h("div", { className: "ngp-cmp-meta ngp-arc-muted", "data-dsh-ngplus-compare-turn-meta": side }, metaText) : null,
             prompt !== "" ? h("div", { className: "ngp-cmp-prompt", title: prompt }, h("span", { className: "ngp-cmp-tag" }, T("comparePrompt")), prompt.slice(0, 600)) : null,
             reply !== "" ? h("div", { className: "ngp-cmp-reply", title: reply }, h("span", { className: "ngp-cmp-tag" }, T("compareReply")), reply.slice(0, 1600)) : null,
             prompt === "" && reply === "" ? h("div", { className: "ngp-arc-muted" }, T("compareEmpty")) : null);
         };
-        const column = (side, sess, turns) => h("div", { className: "ngp-cmp-col", "data-dsh-ngplus-compare-side": side },
+        const column = (side, sess, turns) => {
+          const read = readOf(side === "left" ? cmpRead.left : cmpRead.right);
+          const usageText = read === null ? "" : (read.anyUsage
+            ? T("compareUsageLine", { turns: read.count, input: fmtCount(read.input), output: fmtCount(read.output), dur: fmtDuration(read.duration), files: read.files })
+            : T("compareUsageNoTokens", { turns: read.count, dur: fmtDuration(read.duration), files: read.files }));
+          return h("div", { className: "ngp-cmp-col", "data-dsh-ngplus-compare-side": side },
           h("div", { className: "ngp-cmp-colhead" },
-            h("span", { className: "ngp-cmp-collabel", title: blind ? undefined : sess.sessionId }, labelFor(side, sess.sessionId))),
+            h("span", { className: "ngp-cmp-collabel", title: blind ? undefined : sess.sessionId }, labelFor(side, sess.sessionId)),
+            usageText !== "" ? h("span", { className: "ngp-cmp-usage ngp-arc-muted", "data-dsh-ngplus-compare-usage": side }, usageText) : null),
           !blind ? h("button", {
             type: "button",
             className: "ngp-tbtn ngp-tbtn--outline ngp-cmp-adopt",
@@ -2413,8 +2467,9 @@ window.__ModuleLoader__.load({
           h("div", { className: "ngp-cmp-turns" }, Array.from({ length: Math.max(0, rowCount) }, (_, i) => {
             const row = turns[startIdx + i];
             const other = (side === "left" ? rightTurns : leftTurns)[startIdx + i];
-            return turnCell(side, row, other);
+            return turnCell(side, row, other, read);
           })));
+        };
         return h("div", { className: "ngp-cmp-wrap", "data-dsh-ngplus-compare": blind ? "blind" : "revealed" },
           h("div", { className: "ngp-cmp-bar" },
             h("span", { className: "ngp-arc-muted" }, blind ? T("compareBlind") : summaryLine),
@@ -2660,12 +2715,14 @@ window.__ModuleLoader__.load({
             ".ngp-cmp-relation{font-size:var(--ngp-fs-xs)}",
             ".ngp-cmp-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;min-width:0}",
             ".ngp-cmp-col{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-md);padding:8px}",
-            ".ngp-cmp-colhead{display:flex;align-items:center;gap:6px;min-width:0}",
+            ".ngp-cmp-colhead{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}",
             ".ngp-cmp-collabel{font-size:var(--ngp-fs-sm);font-weight:600;color:var(--ngp-txt-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
             ".ngp-cmp-adopt{align-self:flex-start}",
             ".ngp-cmp-turns{display:flex;flex-direction:column;gap:8px;min-width:0}",
             ".ngp-cmp-turn{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);min-width:0;font-size:var(--ngp-fs-xs)}",
             ".ngp-cmp-turn--empty{color:var(--ngp-txt-3);font-style:italic}",
+            ".ngp-cmp-usage{font-size:11px;line-height:1.4;flex-basis:100%;margin-top:1px;white-space:normal;overflow-wrap:anywhere}",
+            ".ngp-cmp-meta{font-size:11px;line-height:1.4;margin:1px 0 3px}",
             ".ngp-cmp-tno{color:var(--ngp-txt-3)}",
             ".ngp-cmp-prompt,.ngp-cmp-reply{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ngp-txt-1);max-height:140px;overflow:auto}",
             ".ngp-cmp-reply{color:var(--ngp-txt-2)}",

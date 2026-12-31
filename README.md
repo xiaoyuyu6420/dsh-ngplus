@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-本源码版本 0.6.1：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+本源码版本 0.6.2：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.6.2 给分支对比页补上读数：每条分支和每个回合显示耗时、token（无上报写「未上报」）与改动文件数，不显示花费，盲选时也不暴露身份。
 
 0.6.1 修复回退确认条与图谱的遮挡、分支采用顺序、存档校验与路径保护；同 profile 的活动 Rewind 才触发让位，Git 自动提交默认关闭。
 
@@ -66,7 +68,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ```sh
 # 推荐：从 Releases 下载与所需版本对应的 tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.1/dsh-ngplus-0.6.1.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.2/dsh-ngplus-0.6.2.tgz
 
 # GitHub 源码直装（跟随 main，非固定发布版）
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
@@ -103,7 +105,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 - **一条线**：回退 + 分叉图谱 + 归档治理 + 存档/换机导出导入 + 定时备份 + 离线 rescue 在一个插件里，零运行时依赖。
 - **回退前先看**：确认条给出「将还原 N 个文件，删除 M 个」、逐文件清单和文本文件的逐行 diff；二进制和超大文件只报大小变化。
 - **轮次读数**：逐轮 token 输入/输出、耗时、改动文件，不引入价表、不显示花费，模型没上报就写「未上报」。
-- **分支对比择优**：同一分叉点的两条分支并排看逐轮问答，默认盲选、揭晓后再采用一条，另一条归档。
+- **分支对比择优**：同一分叉点的两条分支并排看逐轮问答，默认盲选、揭晓后再采用一条，另一条归档；对比页同时列出两条分支的轮数、token、耗时与改动文件数。
 - **离线体检（doctor）**：`node scripts/doctor.mjs [--json] [--fix]`，只读检查检查点 / blob / 存档 / 配置，退出码 0 健康、2 有问题。
 - **快捷升级**：带标题的提示词片段、跨会话收藏（回答文本快照，一键填入输入框）、自定义快捷动作（点一下直接发送）。
 
@@ -127,7 +129,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 ## 测试
 
-0.6.1 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
+0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|

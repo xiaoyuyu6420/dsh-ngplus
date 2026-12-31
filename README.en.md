@@ -4,7 +4,9 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-This source version is 0.6.1. It hardens archive verification and path handling, fixes rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+This source version is 0.6.2. It adds per-branch readings to the compare view; 0.6.1 hardened archive verification and path handling, fixed rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+
+0.6.2 adds per-branch readings to the compare view: turns, tokens (or "not reported"), duration and changed-file counts for each branch and each compared turn. No cost is shown, and blind mode still hides identities.
 
 0.6.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
 
@@ -92,18 +94,18 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.6.1 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
+Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.6.2 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.6.1.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.6.2.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.6.1.tgz                   # pinned version
-# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.6.1
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.6.2.tgz                   # pinned version
+# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.6.2
 ```
 
 `install.sh` in this repository wraps those channels and finds the CLI bundled with the Desktop app on its own (override with `DSH_CLI=/path/to/dsh`):
@@ -127,7 +129,7 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Verification
 
-0.6.1 re-ran every gate on DSH 0.3.0-rc.5 (macOS arm64 desktop), 0.4.0-rc.2 and 0.4.1-alpha.1 (npm CLI, isolated installs). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
+0.6.2 re-ran every gate on DSH 0.3.0-rc.5 (macOS arm64 desktop), 0.4.0-rc.2 and 0.4.1-alpha.1 (npm CLI, isolated installs). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
 
 | Test | Command | Result |
 |---|---|---|
@@ -182,7 +184,7 @@ Where NG+ stands apart:
 - **One line**: rewind + branch graph + archive governance + archive/ZIP transfer + scheduled backups + offline rescue in one plugin, zero runtime dependencies.
 - **Look before restoring**: the confirm bar shows "will restore N files, delete M", the file list and a line diff for text files; binaries and oversized files only report a size change.
 - **Turn readings**: per-turn input/output tokens, duration and changed files; no price table, no cost display, and "not reported" when the host/model gives no usage.
-- **Branch compare**: two branches from the same fork side by side, blind by default, reveal then adopt one and archive the other.
+- **Branch compare**: two branches from the same fork side by side, blind by default, reveal then adopt one and archive the other; the compare view also lists turns, tokens, duration and changed files for each branch.
 - **Offline doctor**: `node scripts/doctor.mjs [--json] [--fix]`; read-only checks over checkpoints, blobs, archives and config. Exit code 0 healthy, 2 issues found.
 - **Quick upgrade**: titled prompt snippets, cross-session favorites (answer-text snapshots, one click to insert), and custom quick actions (one click to send).
 
