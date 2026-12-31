@@ -12,4 +12,4 @@
 | 0.7.1 | v0.7.1 | 96a0b95 | ZIP 27/27、host 77/77、doctor 14/14、client 静态 PASS、0.3 契约 20/20；Release 资产 2,061,922 B HTTP 200 | 通过：会话导出独立于对比截断，空会话/非法 id 有边界用例，错误不回写存储 | 未做真机点击下载走查（留待下次里程碑走查）；不含工具调用/思考过程 |
 | 0.7.2 | v0.7.2 | 854b7db | 轻量：ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、compare smoke 17/17；全量三宿主：契约 20/20×3、e2e-host 21/21×3、e2e-turn 48/48 & 46/46×2、e2e-archive 53/53×3；Release 资产 2,063,022 B HTTP 200 | 通过：状态机序号丢弃迟到响应；文案四处同步；但未在真机 UI 触发单侧失败场景（由 17 例 smoke 覆盖） | 真机对比页 partial-failed 无截图；错误长文本换行未走查 |
 | 0.7.3 | v0.7.3 | 5a74430 | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、prompt-tags smoke 26/26、compare smoke 17/17、0.3 契约 20/20；真机走查 docs/walkthrough-0.7.3.md；Release 资产 2,065,309 B HTTP 200 | 通过：旧数据无 tags 不迁移不丢；标签清洗与去重实测；取舍为单条表单替代整批编辑，smoke 覆盖导入导出兼容 | 未真机走查编辑表单与带 tags 导入导出（smoke 覆盖）；未跑三宿主全量（0.7.2 刚跑） |
-| 0.7.4 | v0.7.4 | pending | pending | pending | pending |
+| 0.7.4 | v0.7.4 | 572c8a8 | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、favorites smoke 35/35、prompt-tags 26/26、compare 17/17、0.3 契约 20/20；真机走查 docs/walkthrough-0.7.4.md；Release 资产 2,067,153 B HTTP 200 | 通过：导入去重/截断/计数与容量提示真机实测；导出不含内部 id/at；失败不写存储 | 未真机走查 {favorites} 包装与纯文本行导入、100 上限满丢弃（smoke 覆盖）；未跑三宿主全量 |
