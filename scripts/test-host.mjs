@@ -2836,4 +2836,154 @@ defineCase("Dot review: damaged archive is kept during retention", async (env) =
   assert.equal((await mock.api("archiveList",{})).json.value.archives.length,2);
 });
 
+// ---------------------------------------------------------------------------
+// archiveVerify（0.7.0 候选宿主部分）：存档完整性校验 API
+// ---------------------------------------------------------------------------
+
+defineCase("archiveVerify: 不传 id 校验全部存档；健康存档逐项 ok=true、issues 为空", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", { label: "校验全量" });
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+
+  const all = await mock.api("archiveVerify", {});
+  assert.equal(all.status, 200, await dumpApi("verify-all", all));
+  assert.equal(all.json.value.ok, true);
+  assert.equal(all.json.value.archives.length, 1);
+  const rec = all.json.value.archives[0];
+  assert.equal(rec.id, id);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.entries, 4);
+  assert.deepEqual(rec.issues, []);
+
+  // 单条校验同样返回新字段；旧字段别名 files/missing/mismatched 保持兼容
+  const one = await mock.api("archiveVerify", { id });
+  assert.equal(one.status, 200, await dumpApi("verify-one", one));
+  assert.equal(one.json.value.ok, true);
+  assert.equal(one.json.value.entries, 4);
+  assert.equal(one.json.value.files, 4);
+  assert.deepEqual(one.json.value.missing, []);
+  assert.deepEqual(one.json.value.mismatched, []);
+  assert.deepEqual(one.json.value.issues, []);
+});
+
+defineCase("archiveVerify: 同长度篡改命中 sha256-mismatch；缺文件命中 file-missing", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", {});
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+  const root = join(env.home, "storages", "dsh-ngplus", "archives", id);
+  const settingsPath = join(root, "files", "settings", "settings.yaml");
+
+  // 同长度改内容：大小一致，只有 sha256 不符
+  await writeFile(settingsPath, "theme: coal\n");
+  const tampered = await mock.api("archiveVerify", { id });
+  assert.equal(tampered.status, 200);
+  assert.equal(tampered.json.value.ok, false);
+  const shaIssue = tampered.json.value.issues.find((i) => i.reason === "sha256-mismatch");
+  assert.ok(shaIssue, `应有 sha256-mismatch：${JSON.stringify(tampered.json.value.issues)}`);
+  assert.equal(shaIssue.path, "settings/settings.yaml");
+  assert.deepEqual(tampered.json.value.missing, []);
+  assert.ok(tampered.json.value.mismatched.includes("settings/settings.yaml"));
+
+  // 删掉一个归档文件 → file-missing
+  await rm(settingsPath);
+  const missing = await mock.api("archiveVerify", { id });
+  assert.equal(missing.status, 200);
+  assert.equal(missing.json.value.ok, false);
+  const missIssue = missing.json.value.issues.find((i) => i.reason === "file-missing");
+  assert.ok(missIssue, `应有 file-missing：${JSON.stringify(missing.json.value.issues)}`);
+  assert.equal(missIssue.path, "settings/settings.yaml");
+  assert.ok(missing.json.value.missing.includes("settings/settings.yaml"));
+});
+
+defineCase("archiveVerify: manifest 非法 JSON 记 manifest-invalid；id 不符记 manifest-id-mismatch（不抛 500）", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", {});
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+  const manPath = join(env.home, "storages", "dsh-ngplus", "archives", id, "manifest.json");
+  const original = JSON.parse(await readFile(manPath, "utf8"));
+
+  await writeFile(manPath, "{not-a-json");
+  const broken = await mock.api("archiveVerify", { id });
+  assert.equal(broken.status, 200);
+  assert.equal(broken.json.value.ok, false);
+  assert.ok(broken.json.value.issues.some((i) => i.reason === "manifest-invalid"));
+
+  original.id = "19990101-000000-zzzz";
+  await writeFile(manPath, JSON.stringify(original));
+  const mismatch = await mock.api("archiveVerify", { id });
+  assert.equal(mismatch.status, 200);
+  assert.equal(mismatch.json.value.ok, false);
+  assert.ok(mismatch.json.value.issues.some((i) => i.reason === "manifest-id-mismatch"));
+});
+
+defineCase("archiveVerify: 符号链接归档文件记 file-not-regular，不能作为普通文件校验通过", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", {});
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+  const root = join(env.home, "storages", "dsh-ngplus", "archives", id);
+  const target = join(root, "files", "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd");
+  const outside = join(env.root, "outside-synthetic-verify.log");
+  await writeFile(outside, "logdata-1");
+  await rm(target);
+  const { symlink } = await import("node:fs/promises");
+  await symlink(outside, target);
+
+  const result = await mock.api("archiveVerify", { id });
+  assert.equal(result.status, 200);
+  assert.equal(result.json.value.ok, false);
+  assert.ok(result.json.value.issues.some(
+    (i) => i.reason === "file-not-regular" && i.path.endsWith("session.v4.jsonl.zstd")
+  ));
+});
+
+defineCase("archiveVerify: 不存在 / 非法的 id 返回 400；不传 id 混合好/坏存档时顶层 ok=false 且逐项准确", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const missingId = await mock.api("archiveVerify", { id: "19990101-000000-zzzz" });
+  assert.equal(missingId.status, 400, await dumpApi("missing-id", missingId));
+  const evilId = await mock.api("archiveVerify", { id: "../../etc" });
+  assert.equal(evilId.status, 400);
+
+  const first = await mock.api("archiveCreate", { label: "A" });
+  await sleep(5);
+  const second = await mock.api("archiveCreate", { label: "B" });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const badSettings = join(env.home, "storages", "dsh-ngplus", "archives", first.json.value.id, "files", "settings", "settings.yaml");
+  await writeFile(badSettings, "theme: coal\n");
+
+  const all = await mock.api("archiveVerify", {});
+  assert.equal(all.status, 200, await dumpApi("verify-all", all));
+  assert.equal(all.json.value.ok, false);
+  assert.equal(all.json.value.archives.length, 2);
+  const byId = new Map(all.json.value.archives.map((r) => [r.id, r]));
+  assert.equal(byId.get(first.json.value.id).ok, false);
+  assert.equal(byId.get(second.json.value.id).ok, true);
+  assert.ok(byId.get(first.json.value.id).issues.some((i) => i.reason === "sha256-mismatch"));
+  assert.deepEqual(byId.get(second.json.value.id).issues, []);
+});
+
+defineCase("archiveVerify: archives 下非法目录名不纳入校验（跳过，不作为存档报告）", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", {});
+  assert.equal(created.status, 200, await dumpApi("create", created));
+  const id = created.json.value.id;
+  const archivesRoot = join(env.home, "storages", "dsh-ngplus", "archives");
+  await mkdir(join(archivesRoot, "not-an-archive"), { recursive: true });
+
+  const all = await mock.api("archiveVerify", {});
+  assert.equal(all.status, 200);
+  assert.equal(all.json.value.archives.length, 1);
+  assert.equal(all.json.value.archives[0].id, id);
+});
+
 process.exitCode = await main();

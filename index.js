@@ -14,7 +14,8 @@ import { execFile } from "node:child_process";
 import { buildZip, readZip, isSafeZipEntryName, ZipError } from "./lib/zip.js";
 import { isProbablyBinary, diffLines } from "./lib/diff.js";
 import { normalizeRelPath, isSafeRelPath, normalizeFileMap, relPathParts } from "./lib/paths.js";
-import { safeArchivePath, excludedArchiveName, inspectArchiveEntries, checkedPath, ensureArchiveDirectory, readArchiveFile, copyArchiveFile, hashArchiveFile } from "./lib/archive-safety.js";
+import { safeArchivePath, excludedArchiveName, inspectArchiveEntries, checkedPath, ensureArchiveDirectory, readArchiveFile, copyArchiveFile } from "./lib/archive-safety.js";
+import { verifyArchiveDirectory, VERIFY_LIMITS } from "./lib/archive-verify.js";
 
 const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
@@ -792,20 +793,29 @@ async function createArchiveInner(label, maxArchives) {
   }
 }
 
-async function verifyArchive(id) {
-  const manifest = await readManifest(id);
-  const missing = [];
-  const mismatched = [...manifest.invalidEntries];
-  let bytes = 0;
-  for (const entry of manifest.entries) {
-    const abs = join(archiveDirOf(id), "files", ...entry.path.split("/"));
-    let actual;
-    try { actual = await hashArchiveFile(dshHome(), abs); }
-    catch (error) { (error?.code === "ENOENT" ? missing : mismatched).push(entry.path); continue; }
-    bytes += actual.size;
-    if (actual.size !== entry.size || actual.sha256 !== entry.sha256) mismatched.push(entry.path);
+/** 校验单个存档（只读；不经过写操作串行链，避免校验阻塞备份 / 删除）。 */
+async function verifyOneArchive(id) {
+  if (!archiveIdIsValid(id)) throw new BadRequestError("无效的存档编号");
+  const dir = archiveDirOf(id);
+  if (!(await pathExists(dir))) throw new BadRequestError("找不到这条存档");
+  return await verifyArchiveDirectory(dshHome(), id, dir);
+}
+
+/** 校验 archives 下全部合法存档目录（按名字排序）；单个损坏不让整个 API 失败。 */
+async function verifyAllArchives() {
+  const root = archivesRoot();
+  let dirs;
+  try { dirs = await readdir(root, { withFileTypes: true }); } catch { dirs = []; }
+  const names = dirs
+    .filter((d) => d.isDirectory() && archiveIdIsValid(d.name))
+    .map((d) => d.name)
+    .sort();
+  const truncated = names.length > VERIFY_LIMITS.maxArchives;
+  const archives = [];
+  for (const id of names.slice(0, VERIFY_LIMITS.maxArchives)) {
+    archives.push(await verifyArchiveDirectory(dshHome(), id, archiveDirOf(id)));
   }
-  return { ok: missing.length === 0 && mismatched.length === 0, id, files: manifest.entries.length + manifest.invalidEntries.length, bytes, missing, mismatched };
+  return { archives, ok: archives.every((a) => a.ok), truncated };
 }
 
 async function detailArchive(id) {
@@ -1934,7 +1944,9 @@ function apply(ctx) {
       return await createArchive(label, maxArchives);
     },
     async archiveVerify(payload) {
-      return await verifyArchive(requireString(payload, "id"));
+      // 不传 id：校验 archives 下全部存档；传 id：只校验该存档（只读诊断，不阻塞写链）。
+      if (payload?.id === undefined || payload?.id === null) return await verifyAllArchives();
+      return await verifyOneArchive(requireString(payload, "id"));
     },
     async archiveDetail(payload) {
       return await detailArchive(requireString(payload, "id"));
