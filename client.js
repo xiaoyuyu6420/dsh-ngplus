@@ -276,6 +276,9 @@ window.__ModuleLoader__.load({
       compareStart: "对比选中的两条（{n}/2）",
       compareLoading: "正在读取两条分支…",
       compareFailed: "对比失败：{message}",
+      comparePartialNote: "其中一条分支读取失败，成功侧的读数已保留",
+      compareSideFailed: "这条分支读不出来：{message}",
+      compareSideEmpty: "这条分支没有可对比的轮次",
       compareBlind: "盲选模式：先不显示哪条是哪条，看完回答再揭晓",
       compareReveal: "揭晓是哪条",
       compareBlindAgain: "重新遮住",
@@ -527,6 +530,9 @@ window.__ModuleLoader__.load({
       compareStart: "Compare selected ({n}/2)",
       compareLoading: "Reading both branches…",
       compareFailed: "Compare failed: {message}",
+      comparePartialNote: "One branch failed to load; the successful side's readings are kept",
+      compareSideFailed: "Could not read this branch: {message}",
+      compareSideEmpty: "This branch has no turns to compare",
       compareBlind: "Blind mode: the branch labels stay hidden until you reveal them",
       compareReveal: "Reveal branches",
       compareBlindAgain: "Hide again",
@@ -2299,6 +2305,9 @@ window.__ModuleLoader__.load({
       const [pickIds, setPickIds] = useState([]);
       const [compare, setCompare] = useState(null);
       const [cmpError, setCmpError] = useState("");
+      // 0.7.2：对比页加载阶段区分 loading / ok / partial-failed / failed；两条分支各记一份截短错误原因
+      const [cmpPhase, setCmpPhase] = useState("loading");
+      const [cmpSideError, setCmpSideError] = useState({ left: "", right: "" });
       const [blind, setBlind] = useState(true);
       const [adopting, setAdopting] = useState(false);
       const [cmpRead, setCmpRead] = useState({ left: null, right: null });
@@ -2340,7 +2349,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener("resize", place);
           window.removeEventListener("scroll", place, true);
         };
-      }, [open, view, tree, timeline, error, tlError, note, sid, pickMode, pickIds, compare, cmpError, blind]);
+      }, [open, view, tree, timeline, error, tlError, note, sid, pickMode, pickIds, compare, cmpError, cmpPhase, cmpSideError, blind]);
 
       useEffect(() => {
         if (!open) return;
@@ -2376,6 +2385,8 @@ window.__ModuleLoader__.load({
         setPickIds([]);
         setCompare(null);
         setCmpError("");
+        setCmpPhase("loading");
+        setCmpSideError({ left: "", right: "" });
         setTree(null);
         setTimeline(null);
         void load();
@@ -2396,9 +2407,18 @@ window.__ModuleLoader__.load({
         }
       };
 
-      // 0.6.2：对比时顺带读两条分支的时间线读数（耗时 / token / 改动文件）；读不到就不显示，不影响正面对比
+      // 0.6.2：对比时顺带读两条分支的时间线读数（耗时 / token / 改动文件）；读不到就标注失败侧，不整体空白
+      // 0.7.2：阶段化失败处理——compareSessions 失败归为 failed；仅某条 timeline 失败归为 partial-failed，保留成功侧读数
+      const truncateReason = (reason) => {
+        const raw = reason instanceof Error ? reason.message : String(reason);
+        return typeof raw === "string" && raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
+      };
       const runCompare = async (leftId, rightId) => {
+        setNote("");
         setCmpError("");
+        setCmpSideError({ left: "", right: "" });
+        setCmpPhase("loading");
+        // 重试只重跑请求，不清空已选节点与盲选/揭晓状态
         setCompare(null);
         setCmpRead({ left: null, right: null });
         const seq = ++cmpSeqRef.current;
@@ -2408,12 +2428,22 @@ window.__ModuleLoader__.load({
           callApi("timeline", { sessionId: rightId })
         ]);
         if (!mountedRef.current || seq !== cmpSeqRef.current) return;
-        if (cmpRes.status === "fulfilled") setCompare(cmpRes.value ?? null);
-        else setCmpError(cmpRes.reason instanceof Error ? cmpRes.reason.message : String(cmpRes.reason));
+        const leftErr = leftRes.status === "fulfilled" ? "" : truncateReason(leftRes.reason);
+        const rightErr = rightRes.status === "fulfilled" ? "" : truncateReason(rightRes.reason);
+        setCmpSideError({ left: leftErr, right: rightErr });
         setCmpRead({
           left: leftRes.status === "fulfilled" ? (leftRes.value ?? null) : null,
           right: rightRes.status === "fulfilled" ? (rightRes.value ?? null) : null
         });
+        if (cmpRes.status === "fulfilled") {
+          setCompare(cmpRes.value ?? null);
+          setCmpError("");
+          setCmpPhase(leftErr !== "" || rightErr !== "" ? "partial-failed" : "ok");
+        } else {
+          setCompare(null);
+          setCmpError(truncateReason(cmpRes.reason));
+          setCmpPhase("failed");
+        }
       };
       const readOf = (tl) => {
         if (tl === null || typeof tl !== "object" || !Array.isArray(tl.turns)) return null;
@@ -2597,13 +2627,15 @@ window.__ModuleLoader__.load({
         if (typeof row?.title === "string" && row.title !== "") return row.title;
         return T("lineageUntitled");
       };
+      const retryCompare = () => { if (pickIds.length === 2) void runCompare(pickIds[0], pickIds[1]); };
       const cmpBody = (() => {
-        if (cmpError !== "") {
-          return h("div", { className: "ngp-lin-status" },
+        if (cmpPhase === "loading") return h("div", { className: "ngp-lin-status ngp-arc-muted", "data-dsh-ngplus-compare-state": "loading" }, T("compareLoading"));
+        if (cmpPhase === "failed") {
+          return h("div", { className: "ngp-lin-status", "data-dsh-ngplus-compare-state": "failed" },
             h("span", { className: "ngp-note ngp-note--error" }, T("compareFailed", { message: cmpError })),
-            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", onClick: () => { if (pickIds.length === 2) void runCompare(pickIds[0], pickIds[1]); } }, T("timelineRetry")));
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", onClick: retryCompare }, T("timelineRetry")));
         }
-        if (compare === null) return h("div", { className: "ngp-lin-status ngp-arc-muted" }, T("compareLoading"));
+        if (compare === null) return h("div", { className: "ngp-lin-status ngp-arc-muted", "data-dsh-ngplus-compare-state": "loading" }, T("compareLoading"));
         const left = compare.left ?? { sessionId: pickIds[0] ?? "", turns: [] };
         const right = compare.right ?? { sessionId: pickIds[1] ?? "", turns: [] };
         const leftTurns = Array.isArray(left.turns) ? left.turns : [];
@@ -2645,15 +2677,26 @@ window.__ModuleLoader__.load({
             prompt === "" && reply === "" ? h("div", { className: "ngp-arc-muted" }, T("compareEmpty")) : null);
         };
         const column = (side, sess, turns) => {
+          const sideErr = side === "left" ? cmpSideError.left : cmpSideError.right;
           const read = readOf(side === "left" ? cmpRead.left : cmpRead.right);
-          const usageText = read === null ? "" : (read.anyUsage
+          const failedSide = sideErr !== "";
+          const emptySide = !failedSide && (read === null || read.count === 0);
+          const usageText = failedSide || emptySide ? "" : (read.anyUsage
             ? (read.missing > 0
               ? T("compareUsagePartial", { turns: read.count, missing: read.missing, input: fmtCount(read.input), output: fmtCount(read.output), dur: fmtDuration(read.duration), files: read.files })
               : T("compareUsageLine", { turns: read.count, input: fmtCount(read.input), output: fmtCount(read.output), dur: fmtDuration(read.duration), files: read.files }))
             : T("compareUsageNoTokens", { turns: read.count, dur: fmtDuration(read.duration), files: read.files }));
+          const sideNote = failedSide
+            ? h("div", { className: "ngp-cmp-sideerr", "data-dsh-ngplus-compare-side-error": side },
+              h("span", { className: "ngp-note ngp-note--error" }, T("compareSideFailed", { message: sideErr })),
+              h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--outline", "data-dsh-ngplus-compare-side-retry": side, onClick: retryCompare }, T("timelineRetry")))
+            : emptySide
+              ? h("span", { className: "ngp-arc-muted", "data-dsh-ngplus-compare-side-empty": side }, T("compareSideEmpty"))
+              : null;
           return h("div", { className: "ngp-cmp-col", "data-dsh-ngplus-compare-side": side },
           h("div", { className: "ngp-cmp-colhead" },
             h("span", { className: "ngp-cmp-collabel", title: blind ? undefined : sess.sessionId }, labelFor(side, sess.sessionId)),
+            sideNote,
             usageText !== "" ? h("span", { className: "ngp-cmp-usage ngp-arc-muted", "data-dsh-ngplus-compare-usage": side }, usageText) : null),
           !blind ? h("button", {
             type: "button",
@@ -2668,11 +2711,14 @@ window.__ModuleLoader__.load({
             return turnCell(side, row, other, read);
           })));
         };
-        return h("div", { className: "ngp-cmp-wrap", "data-dsh-ngplus-compare": blind ? "blind" : "revealed" },
+        return h("div", { className: "ngp-cmp-wrap", "data-dsh-ngplus-compare": blind ? "blind" : "revealed", "data-dsh-ngplus-compare-state": cmpPhase },
           h("div", { className: "ngp-cmp-bar" },
             h("span", { className: "ngp-arc-muted" }, blind ? T("compareBlind") : summaryLine),
             h("button", { type: "button", className: "ngp-tbtn", "data-dsh-ngplus-compare-reveal": "1", onClick: () => setBlind(!blind) }, blind ? T("compareReveal") : T("compareBlindAgain"))),
           blind ? null : h("div", { className: "ngp-cmp-relation ngp-arc-muted" }, summaryLine),
+          cmpPhase === "partial-failed"
+            ? h("div", { className: "ngp-note ngp-note--error", "data-dsh-ngplus-compare-partial": "1" }, T("comparePartialNote"))
+            : null,
           h("div", { className: "ngp-cmp-cols" }, column("left", left, leftTurns), column("right", right, rightTurns)));
       })();
 
@@ -2920,6 +2966,7 @@ window.__ModuleLoader__.load({
             ".ngp-cmp-turn{display:flex;flex-direction:column;gap:3px;padding:6px 7px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);min-width:0;font-size:var(--ngp-fs-xs)}",
             ".ngp-cmp-turn--empty{color:var(--ngp-txt-3);font-style:italic}",
             ".ngp-cmp-usage{font-size:11px;line-height:1.4;flex-basis:100%;margin-top:1px;white-space:normal;overflow-wrap:anywhere}",
+            ".ngp-cmp-sideerr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-basis:100%}",
             ".ngp-cmp-meta{font-size:11px;line-height:1.4;margin:1px 0 3px}",
             ".ngp-cmp-tno{color:var(--ngp-txt-3)}",
             ".ngp-cmp-prompt,.ngp-cmp-reply{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ngp-txt-1);max-height:140px;overflow:auto}",
