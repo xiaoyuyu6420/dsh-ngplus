@@ -4,6 +4,8 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
+This source version is 0.6.1. It hardens archive verification and path handling, fixes rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+
 0.6.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
 
 0.6.0 adds `scripts/doctor.mjs`, an offline health check: without starting DSH, it verifies that checkpoints' blobs exist and match their content hash, archive files are intact, and config/lineage parse. `--fix` only removes temp files and orphan blobs older than one hour when checkpoint references are complete; damaged checkpoints block orphan cleanup. Everything else is reported, not modified.
@@ -90,18 +92,18 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-The package is not on npm yet; see [docs/RELEASE.md](docs/RELEASE.md) for why. For now install from GitHub or from the prebuilt `.tgz` attached to a GitHub Release on the [Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases) page (`dsh-ngplus-0.4.0.tgz` from v0.3.1 on).
+Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.6.1 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.4.0.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.6.1.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.4.0.tgz                   # pinned version
-# once it is on npm: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.6.1.tgz                   # pinned version
+# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.6.1
 ```
 
 `install.sh` in this repository wraps those channels and finds the CLI bundled with the Desktop app on its own (override with `DSH_CLI=/path/to/dsh`):

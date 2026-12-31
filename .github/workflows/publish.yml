@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag (e.g. v0.6.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 concurrency:
   group: publish
@@ -12,63 +21,99 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # job 级 env:step 级 env 在 `if:` 里是读不到的(原先写在 step 上,导致永远 skipped)。
+    timeout-minutes: 35
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
     steps:
+      - name: Validate tag input
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected an immutable stable version tag."; exit 1; }
+
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
 
-      # 发版前把能离线跑的门禁全跑一遍:tag 未必落在绿 commit 上,
-      # 别把没测过的代码发出去。(需要真实 DSH 的 e2e 不在此跑:CI 里没有宿主。)
-      - name: Syntax check
-        run: node --check index.js && node --check client.js
-
-      - name: ZIP adversarial unit tests
-        run: node scripts/test-zip.mjs --strict
-
-      - name: Host unit tests
-        run: node scripts/test-host.mjs --strict
-
-      - name: Doctor unit tests
-        run: node scripts/test-doctor.mjs
-
-      - name: Client static guard
-        run: node scripts/check-client-static.mjs --strict
-
-      # 幂等:版本已存在(例如手工发布过)就跳过,不把 tag 变成一次红色构建。
-      # 未配置 NPM_TOKEN(例如 npm 凭据待恢复)时同样优雅跳过,见 docs/RELEASE.md。
-      - name: Publish to npm
-        if: env.NODE_AUTH_TOKEN != ''
+      - name: Offline release gates
         run: |
+          node --check index.js && node --check client.js
+          node scripts/test-zip.mjs --strict
+          node scripts/test-host.mjs --strict
+          node scripts/test-doctor.mjs
+          node scripts/check-client-static.mjs --strict
+
+      - name: Verify GitHub Release tarball against tagged source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          name=$(node -p "require('./package.json').name")
+          [[ "$RELEASE_TAG" == "v$version" && "$name" == "@xiaoyuyu6420/dsh-ngplus" ]] || { echo "::error::Tag/package mismatch"; exit 1; }
+          root=$(mktemp -d)
+          mkdir "$root/expected" "$root/public"
+          npm pack --pack-destination "$root/expected"
+          file="dsh-ngplus-$version.tgz"
+          expected="$root/expected/xiaoyuyu6420-dsh-ngplus-$version.tgz"
+          public="$root/public/$file"
+          # The independent Release workflow must have finished packing the tag.
+          for attempt in {1..60}; do
+            if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir "$root/public" --clobber; then
+              break
+            fi
+            sleep 10
+          done
+          test -s "$public" || { echo "::error::Release asset unavailable"; exit 1; }
+          cmp "$expected" "$public" || { echo "::error::Release asset differs from tagged package"; exit 1; }
+          integrity=$(node -e 'const fs=require("node:fs"),crypto=require("node:crypto"); console.log("sha512-"+crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$public")
+          echo "NGPLUS_TARBALL=$public" >> "$GITHUB_ENV"
+          echo "NGPLUS_INTEGRITY=$integrity" >> "$GITHUB_ENV"
+          echo "Verified exact release asset: $name@$version"
+
+      - name: Publish the verified artifact and confirm registry integrity
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          if npm view "$name@$version" version >/dev/null 2>&1; then
-            echo "$name@$version is already published — nothing to do."
+          package="$name@$version"
+          err=$(mktemp)
+          # A version already present must be the same artifact, not merely the same string.
+          if existing=$(npm view "$package" dist.integrity 2>"$err"); then
+            [[ "$existing" == "$NGPLUS_INTEGRITY" ]] || { echo "::error::Existing npm artifact has different integrity"; exit 1; }
+            echo "$package already published with the expected integrity"
             exit 0
+          elif ! grep -q 'E404' "$err"; then
+            cat "$err"
+            echo "::error::Failed to verify npm registry state"
+            exit 1
           fi
-          set +e
-          out=$(npm publish --access public 2>&1)
-          code=$?
-          set -e
-          printf '%s\n' "$out"
-          if [ "$code" -ne 0 ]; then
-            # NPM_TOKEN 缺失、失效或无权创建新包时,npm registry 返回 404/403。
-            # 这是凭据状态(docs/RELEASE.md §2/§9),不是代码问题:
-            # 发 warning 并放行,不把 tag 变成红色构建;其它错误照常失败。
-            if printf '%s' "$out" | grep -qE 'E404|E403|EOTP'; then
-              echo "::warning::npm publish 被 registry 拒绝(E404/E403/EOTP):NPM_TOKEN 缺失或无权创建 $name(或账号需要 2FA)。已跳过 npm 发布,GitHub Release 的 tarball 是本 tag 的安装渠道。见 docs/RELEASE.md §2。"
+          [[ -n "$NODE_AUTH_TOKEN" ]] || { echo "::error::NPM_TOKEN is missing; GitHub Release is independent, npm has not published."; exit 1; }
+          # A publish timeout may still have created the version. Never blindly retry.
+          publish_status=0
+          npm publish "$NGPLUS_TARBALL" --access public || publish_status=$?
+          # Check exact artifact visibility; a transient npm error is not proof of failure.
+          for attempt in {1..60}; do
+            if actual=$(npm view "$package" dist.integrity 2>"$err"); then
+              [[ "$actual" == "$NGPLUS_INTEGRITY" ]] || { echo "::error::Published npm artifact integrity mismatch"; exit 1; }
+              echo "Verified $package in npm registry"
               exit 0
             fi
-            exit "$code"
-          fi
-
-      - name: npm publish skipped (no NPM_TOKEN)
-        if: env.NODE_AUTH_TOKEN == ''
-        run: |
-          echo "::warning::NPM_TOKEN 未配置,npm 发布已跳过。恢复凭据后见 docs/RELEASE.md §3。"
+            if [[ "$publish_status" -ne 0 ]] && ! grep -qE 'E404|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|E50[0234]' "$err"; then
+              cat "$err"
+              exit "$publish_status"
+            fi
+            sleep 10
+          done
+          echo "::error::npm version not verifiably published; check the registry before retrying"
+          exit 1

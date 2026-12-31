@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-当前版本 0.6.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+本源码版本 0.6.1：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.6.1 修复回退确认条与图谱的遮挡、分支采用顺序、存档校验与路径保护；同 profile 的活动 Rewind 才触发让位，Git 自动提交默认关闭。
 
 0.6.0 新增离线体检脚本 `scripts/doctor.mjs`：不开 DSH 就能检查检查点引用的 blob 是否齐全、内容 hash 是否对得上、存档文件是否被改、配置和图谱能否解析；`--fix` 只清临时文件和引用完整时才清理超过 1 小时的孤儿 blob；检查点清单损坏时保留 blob，其余问题只报告不擅自修。
 
@@ -63,12 +65,14 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 适配 DSH 0.3.x、0.4.0-rc.x 和 0.4.1-alpha.1（都做过真机测试，契约复核记录在 [docs/](docs/) 里：[0.2.1-rc.2 → rc.5](docs/compat-rc5.md)、[0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md)、[0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md)、[0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md)、[0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md)）。
 
 ```sh
-# GitHub 直装
-dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
+# 推荐：从 Releases 下载与所需版本对应的 tarball；0.6.1 发布后可用
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.1/dsh-ngplus-0.6.1.tgz
 
-# 或 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.0/dsh-ngplus-0.6.0.tgz
+# GitHub 源码直装（跟随 main，非固定发布版）
+dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 ```
+
+正式安装包以 [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest) 为准；npm 发布状态以 [npm 注册表](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus) 实际可用版本为准。
 
 桌面端：设置 → 插件 → 添加插件，填仓库地址或 tarball 本地路径，装完完全退出再打开。
 

@@ -3,14 +3,14 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.6.0）
+## 1. 渠道一览（0.6.1 源码，实际发布状态以注册表为准）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
 | **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
-| **npm** | ⛔ 未发布，等命名/方向最终确认 | 需要本仓库 `NPM_TOKEN` secret；有效 token 在用户手里（dsh-backup 仓库那份 12-07 更新过、12-29 验证有效） |
+| **npm** | 以 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 version` 实际返回为准 | 首次发布需要有权限的账号；自动发布使用本仓库的 `NPM_TOKEN`，未来可配置可信发布 |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
 ## 2. 门禁与跑法
@@ -20,7 +20,8 @@
 ```sh
 node --check index.js && node --check client.js
 node scripts/test-zip.mjs --strict           # 27 条 ZIP 对抗单测
-node scripts/test-host.mjs --strict          # 59 条 host 单测
+node scripts/test-host.mjs --strict          # host 单测
+node scripts/test-doctor.mjs                 # 离线体检单测
 node scripts/check-client-static.mjs --strict # client 静态守卫
 ```
 
@@ -42,10 +43,11 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 
 ## 3. npm 发布前置
 
-1. 名字已定：「二周目 NG+」(`dsh-ngplus`)。npm 包名一发基本定死。
-2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-ngplus`。
-3. `gh workflow run publish.yml --ref v0.6.0`（或重推 tag）。
-   publish.yml 对 E404/E403/EOTP 只发 warning 放行，其它错误照常失败。
+1. 包名 `@xiaoyuyu6420/dsh-ngplus`，与 GitHub Release 资产中的 package.json 核对一致。
+2. 首次发布可由有权限的用户在 npm 完成登录与 2FA 后发布经过验收的 tarball；如果使用自动发布，则由用户在本仓库 GitHub Actions Secret 中配置有发布权限的短期 `NPM_TOKEN`。不要共享其他仓库的 token。
+3. 新版本 tag 触发独立 GitHub Release 与 npm 发布任务。npm 任务等待该 tag 的真实 Release 资产，校验版本及文件内容，再发布同一 tarball。没有 token、权限不足、网络错误、校验失败均不能算 npm 成功。
+4. 凭据恢复后，可从已经合并的默认分支手动触发 `gh workflow run publish.yml -R xiaoyuyu6420/dsh-ngplus --ref main -f release_tag=v0.6.1`，不删除或重推已有 tag。
+5. 发布后核对 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 dist.integrity` 与 GitHub tarball 的 SHA-512。配置可信发布（OIDC）需先确认包已在 npm 创建，后续单独验证配置。
 
 ## 4. 发版记录
 

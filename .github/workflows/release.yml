@@ -68,7 +68,15 @@ jobs:
           set -eu
           tag="${GITHUB_REF_NAME}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$TARBALL" --clobber
+            asset=$(basename "$TARBALL")
+            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
+              old=$(mktemp -d)
+              gh release download "$tag" --pattern "$asset" --dir "$old"
+              cmp "$TARBALL" "$old/$asset" || { echo "::error::Existing Release asset differs; refusing to overwrite"; exit 1; }
+              echo "Release asset already matches"
+            else
+              gh release upload "$tag" "$TARBALL"
+            fi
           else
             gh release create "$tag" "$TARBALL" --title "dsh-ngplus $VERSION" --generate-notes
           fi
