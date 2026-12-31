@@ -1208,8 +1208,8 @@ async function dirBytes(dir) {
 }
 
 /**
- * Which profile (if any) has both dsh-rewind and dsh-ngplus installed. Same-profile
- * co-install would mount two identical rollback buttons; the newer plugin backs off.
+ * Only yield to Rewind in the current running profile. Prefer the host
+ * inventory over installed dependencies: a disabled bundle can remain installed.
  */
 async function coinstallInfo(ctx) {
   const profilesDir = join(dshHome(), "profiles");
@@ -1218,6 +1218,19 @@ async function coinstallInfo(ctx) {
   const active = ctx.get("profileContext");
   const activeDir = typeof active?.dir === "string" ? resolve(active.dir) : undefined;
   const activeName = typeof active?.name === "string" ? active.name : undefined;
+  // Read the official runtime inventory after boot, not during plugin apply().
+  // An enabled entry is conservatively treated as competing even if still loading.
+  const inventory = ctx.get("pluginInventory");
+  if (typeof inventory?.list === "function") {
+    const snapshot = await inventory.list();
+    const entries = snapshot?.entries;
+    if (Array.isArray(entries) && entries.some((entry) => entry.moduleName === SELF_NAME && entry.enabled === true)) {
+      const rewind = entries.some((entry) => entry.moduleName === REWIND_NAME && entry.enabled !== false);
+      return rewind ? { rewind: true, ...(activeName ? { profile: activeName } : {}) } : { rewind: false };
+    }
+  }
+  // Bundle selection is more reliable than dependencies for hosts without inventory.
+  if (Array.isArray(active?.startedBundles) && !active.startedBundles.includes(REWIND_NAME)) return { rewind: false };
   let profiles;
   if (activeDir && activeName && isSafeStorageSegment(activeName)) {
     profiles = [{ name: activeName, dir: activeDir }];
@@ -1449,8 +1462,9 @@ function apply(ctx) {
   // 清理上次崩溃残留的 *.tmp 与无引用的孤儿 blob（异步，不阻塞事件注册）。
   void sweepStaleTmp(storageRoot()).then(() => sweepOrphanBlobs(storageRoot())).catch(() => undefined);
   const config = () => { configPromise ??= loadConfig(); return configPromise; };
-  // 同装检测在 apply 时异步做完；在结果出来之前按「未同装」处理。
-  const coinstallReady = coinstallInfo(ctx).catch(() => ({ rewind: true, unknown: true }));
+  // 延迟到首个会话事件/API：避免在宿主尚未加载完插件时误判。重启后重新检测。
+  let coinstallReady;
+  const coinstall = () => (coinstallReady ??= coinstallInfo(ctx).catch(() => ({ rewind: true, unknown: true })));
   const patchConfig = async (patch) => {
     let raw = {};
     try { raw = JSON.parse(await readFile(join(storageRoot(), "config.json"), "utf8")); } catch {}
@@ -1631,7 +1645,7 @@ function apply(ctx) {
     // snapshot, including credentials and session logs.
     if (isSameOrInside(root, home) || isSameOrInside(home, root)) return undefined;
     // 同一个 profile 里同时装了 dsh-rewind：二周目退让，不重复记录检查点、不重复挂按钮。
-    if ((await coinstallReady).rewind) return undefined;
+    if ((await coinstall()).rewind) return undefined;
     const { enabled, archive: _archive, maxArchives: _maxArchives, maxCheckpointSessions: _maxCheckpointSessions, maxCheckpointBytes: _maxCheckpointBytes, ...options } = await config();
     if (enabled === false) return undefined;
     const dir = join(storageRoot(), sessionId);
@@ -1663,7 +1677,7 @@ function apply(ctx) {
   }, "dsh-ngplus: session checkpoint feed");
 
   async function autoCommitFor(sessionId, turn) {
-    if ((await coinstallReady).rewind) return;
+    if ((await coinstall()).rewind) return;
     const cfg = await config();
     if (cfg.enabled === false || cfg.gitAutoCommit !== true) return;
     const rootOfSession = await workspaceRootOf(sessionId);
@@ -1790,12 +1804,12 @@ function apply(ctx) {
 
   const api = {
     async capabilities() {
-      return { coinstalled: await coinstallReady };
+      return { coinstalled: await coinstall() };
     },
     async inputHistory(payload) {
       const sessionId = requireString(payload, "sessionId");
       if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
-      if ((await coinstallReady).rewind) return { items: [] };
+      if ((await coinstall()).rewind) return { items: [] };
       const events = await eventsOf(sessionId);
       // Only direct human text, never agent/tool injections. Read-only and
       // bounded; avoid silently truncating a message that may be reinserted.
@@ -1851,7 +1865,7 @@ function apply(ctx) {
     // ---- 0.2.0 存档 ----
     async status() {
       const cfg = await config();
-      const coinstalled = await coinstallReady;
+      const coinstalled = await coinstall();
       const manifests = await listArchiveManifests();
       let checkpointSessions = 0;
       let checkpointBytes = 0;

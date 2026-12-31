@@ -74,7 +74,7 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 
 **不要和 dsh-rewind 同时装**：两者的回退按钮和快捷菜单会重复出现。二选一；二周目是它的超集方向，数据目录各自独立（`~/.dsh/storages/dsh-ngplus/`），卸载互不影响。
 
-真的同装也不会满屏两个按钮：二周目会读同一个 profile 的 `package.json`，发现 `dsh-rewind` 和自己同时在列表里就自动退让——不记检查点、不自动提交，助手操作行和快捷菜单都不渲染，只在二周目的设置面板里提示「二选一」。想换过来：在插件管理里停用或卸载 dsh-rewind，重启即可。
+真的同装也不会满屏两个按钮：二周目优先读取宿主当前 profile 的活动插件清单，发现 `dsh-rewind` 已启用才自动退让（旧宿主缺少清单时保守检测）——不记检查点、不自动提交，助手操作行和快捷菜单都不渲染，只在二周目的设置面板里提示「二选一」。想换过来：在插件管理里停用或卸载 dsh-rewind，重启即可。
 
 ## 和旧插件的关系
 
@@ -116,7 +116,7 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 - 轮次读数的 token 来自宿主会话日志里的 `assistant/message.data.usage`；模型或宿主没上报时如实显示「未上报」，不做估算，也不折算成钱。
 - 归档治理在 0.4 宿主上遇到正在写入的会话（active write handle）会拒绝删除，不绕过宿主自行删文件；0.3 宿主没有该能力时退回到删会话日志目录并由宿主清理归档集。
 - rescue 脚本只找回会话日志（跳过 `session.lock`），不恢复设置、技能、检查点和存档。
-- 同装退让只看同一个 profile 的 `package.json`；跨 profile 各装一个互不影响。
+- 同装退让优先检查当前 profile 的活动插件清单；跨 profile 各装一个互不影响。停用或重新启用 Rewind 后重启宿主，二周目会重新判断。
 - 压缩（compaction）之后的轮次边界以宿主日志为准。
 - Windows 上相对路径统一用 `/` 存储（`lib/paths.js`）；旧版本写的反斜杠检查点会在读取时归一化，但只针对本机工作区，跨机请走 ZIP 导出导入。
 - 启动时的孤儿 blob 回收只删超过 1 小时且无检查点引用的 blob；不会在运行中主动扫描。

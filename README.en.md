@@ -22,7 +22,7 @@ Every assistant answer gets a "Roll back here" action in its official action row
 
 **Do not install alongside dsh-rewind**: the buttons and Quick menu would appear twice. Pick one; NG+ is its superset direction. Storage is separate (`~/.dsh/storages/dsh-ngplus/`), so uninstalling either leaves the other alone.
 
-If both do end up installed, NG+ backs off on its own: it reads the same profile's `package.json` and, when `dsh-rewind` is listed next to it, stops recording checkpoints, skips git auto-commit, renders neither the action row nor the Quick menu, and shows a "pick one" notice in its settings panel. To switch over, disable or uninstall dsh-rewind in the plugin manager and restart.
+If both do end up installed, NG+ backs off on its own: it checks the running profile's plugin inventory first and, when `dsh-rewind` is enabled there (older hosts use a conservative fallback), stops recording checkpoints, skips git auto-commit, renders neither the action row nor the Quick menu, and shows a "pick one" notice in its settings panel. To switch over, disable or uninstall dsh-rewind in the plugin manager and restart.
 
 ## Archive (new in 0.2.0)
 

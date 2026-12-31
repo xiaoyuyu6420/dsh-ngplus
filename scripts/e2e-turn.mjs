@@ -267,10 +267,10 @@ function streamText(res, text) {
 // dsh web boot
 // ---------------------------------------------------------------------------
 
-function startBoot(dshBin, port) {
+function startBoot(dshBin, port, profile = "web") {
   bootLogPath = path.join(home, "boot.log");
   bootLogStream = fs.createWriteStream(bootLogPath);
-  bootProc = spawn(dshBin, ["web", "--no-open", "--port", String(port)], {
+  bootProc = spawn(dshBin, [profile, "--no-open", "--port", String(port)], {
     cwd: workspace,
     env: isolatedEnv(),
     detached: process.platform !== "win32",
@@ -483,6 +483,7 @@ async function main() {
     check("真实 dsh-backup 插件安装成功", true);
   }
   const rewindTarball = process.env.NGPLUS_TEST_REWIND_TARBALL;
+  if (process.env.NGPLUS_TEST_PROFILE_LIFECYCLE === "1" && !rewindTarball) throw new Error("NGPLUS_TEST_PROFILE_LIFECYCLE requires NGPLUS_TEST_REWIND_TARBALL");
   if (rewindTarball) {
     const peer = run(cli.bin, ["plugin", "--profile", "web", "add", path.resolve(rewindTarball)], { env: isolatedEnv(), cwd: path.dirname(home) });
     if (!peer.ok) throw new Error("dsh-rewind companion installation failed: " + tail(peer.stdout + peer.stderr, 15));
@@ -517,6 +518,64 @@ async function main() {
     check("NG+ 不生成重复检查点", ng.tracking === false && !fs.existsSync(path.join(home, "storages", "dsh-ngplus", sessionId)), JSON.stringify(ng));
     const logs = fs.readFileSync(bootLogPath, "utf8");
     check("两个插件无启动崩溃", !/slot entry crashed|failed to compose|plugin .*failed to load|uncaught|unhandled/i.test(logs));
+    // Optional lifecycle regression: same DSH_HOME, a second web profile,
+    // then real host disable/re-enable with the package still installed.
+    if (process.env.NGPLUS_TEST_PROFILE_LIFECYCLE === "1") {
+      const peerName = "@xiaoyuyu6420/dsh-rewind";
+      const second = "ngplus-solo";
+      const restart = async (profile) => {
+        await stopBoot(bootPort);
+        bootPort = await freePort();
+        startBoot(cli.bin, bootPort, profile);
+        const ready = await waitBoot(`http://127.0.0.1:${bootPort}`);
+        cookie = ready.cookie;
+        return ready.response.text();
+      };
+      const currentManifest = () => JSON.parse(fs.readFileSync(path.join(home, "profiles", "web", "package.json"), "utf8"));
+      const verifyProfile = async (label, expectedRewind, html) => {
+        const inventory = await rpc("pluginInventory/list", {});
+        const loaded = inventory.entries.some((entry) => entry.moduleName === peerName && entry.enabled && entry.fiberPhase === "active");
+        check(`${label}: 宿主实际 Rewind 活动状态正确`, loaded === expectedRewind, JSON.stringify(inventory.entries.filter((entry) => entry.moduleName === peerName)));
+        const bundles = [...html.matchAll(/<link[^>]+href="([^"]*plugins\/\?\?[^"]*)"/g)].map((m) => m[1]);
+        check(`${label}: 客户端只加载需要的插件`, bundles.some((item) => item.includes(PLUGIN_NAME + "/client.js")) && bundles.some((item) => item.includes(peerName + "/client.js")) === expectedRewind);
+        const cap = await pluginApi("capabilities", {});
+        check(`${label}: NG+ 让位状态正确`, cap.coinstalled?.rewind === expectedRewind, JSON.stringify(cap));
+        const id = `e2e-coexist-${crypto.randomUUID()}`;
+        await rpc("session/create", { request: { cwd: workspace, sessionId: id } });
+        const prompt = await rpc("session/prompt", { request: { requestId: crypto.randomUUID(), sessionId: id, mode: "queue", content: [{ type: "text", text: "只回复一句确认。" }] } });
+        check(`${label}: 正常发送消息`, prompt.accepted === true);
+        const writer = expectedRewind ? "dsh-rewind" : "dsh-ngplus";
+        const other = expectedRewind ? "dsh-ngplus" : "dsh-rewind";
+        await waitFor(() => fs.existsSync(path.join(home, "storages", writer, id, "turn-1.json")), { timeoutMs: TURN_TIMEOUT_MS, label: `${label} checkpoint` });
+        const status = await pluginApi("checkpoints", { sessionId: id });
+        check(`${label}: 只有正确插件写入检查点`, status.tracking === !expectedRewind && !fs.existsSync(path.join(home, "storages", other, id)), JSON.stringify(status));
+      };
+      await stopBoot(bootPort);
+      const init = run(cli.bin, [second, "--from-default-profile", "web", "--dump-config"], { env: isolatedEnv(), cwd: path.dirname(home) });
+      if (!init.ok) throw new Error("second profile init failed: " + tail(init.stdout + init.stderr, 20));
+      const install = run(cli.bin, ["plugin", "--profile", second, "add", tarball], { env: isolatedEnv(), cwd: path.dirname(home) });
+      if (!install.ok) throw new Error("second profile install failed: " + tail(install.stdout + install.stderr, 20));
+      check("另一个独立 web profile 安装相同候选包", true);
+      await verifyProfile("B profile（仅 NG+）", false, await restart(second));
+      await verifyProfile("A profile（NG+ 与 Rewind）", true, await restart("web"));
+      const disabled = await rpc("pluginManager/setBundleEnabled", { name: peerName, enabled: false });
+      check("通过宿主禁用 Rewind，仍保留安装", currentManifest().dependencies?.[peerName] !== undefined && !currentManifest().dsh.profile.bundles.includes(peerName), JSON.stringify(disabled));
+      await verifyProfile("A profile（禁用 Rewind 后重启）", false, await restart("web"));
+      const enabled = await rpc("pluginManager/setBundleEnabled", { name: peerName, enabled: true });
+      check("通过宿主重新启用 Rewind", currentManifest().dsh.profile.bundles.includes(peerName), JSON.stringify(enabled));
+      await verifyProfile("A profile（重新启用后重启）", true, await restart("web"));
+      const entries = (await rpc("pluginInventory/list", {})).entries;
+      const peerEntry = entries.find((entry) => entry.moduleName === peerName);
+      if (!peerEntry) throw new Error("missing Rewind runtime entry");
+      const rowDisabled = await rpc("pluginManager/setPluginEnabled", { id: peerEntry.entryId, enabled: false });
+      check("通过宿主关闭 Rewind 插件条目（包仍启用）", currentManifest().dsh.profile.bundles.includes(peerName), JSON.stringify(rowDisabled));
+      await verifyProfile("A profile（关闭插件条目后重启）", false, await restart("web"));
+      const disabledEntry = (await rpc("pluginInventory/list", {})).entries.find((entry) => entry.moduleName === peerName);
+      if (!disabledEntry) throw new Error("missing disabled Rewind entry");
+      await rpc("pluginManager/setPluginEnabled", { id: disabledEntry.entryId, enabled: true });
+      await verifyProfile("A profile（恢复插件条目后重启）", true, await restart("web"));
+
+    }
     const failed = results.filter((item) => !item.ok);
     console.log(`\n[e2e-turn coexist] 结果: ${results.length-failed.length}/${results.length} 通过`);
     return failed.length === 0 ? 0 : 1;

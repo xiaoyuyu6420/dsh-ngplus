@@ -45,3 +45,10 @@ Mac mini，隔离 HOME/数据目录、合成会话/文件及本地模拟模型�
 | 离线 | 68/68 宿主逻辑、27/27 ZIP、14/14 doctor，静态检查通过 |
 
 Backup 候选为 macOS 本地工作目录的只读打包快照，非已发布 0.16.0；没有编辑或发版 Backup/Rewind。测试 HOME 和 DSH_HOME 隔离，不将 pnpm 缓存误纳入备份。实际发布前仍需 Windows/Linux、旧宿主版本及更多第三方插件矩阵；不保证未经测试的任意插件兼容。
+
+
+### 追加验证：跨 profile 与 Rewind 禁用/启用（2026-12-31，macOS）
+
+- 同装检测延迟至首个会话事件或请求，优先使用宿主只读 `pluginInventory.list()`；缺少清单时使用当前 profile 已启动 bundle，再回退旧宿主的保守安装检查。既不修改宿主，也不新增依赖。
+- 使用 RC2 真宿主及实际打包候选，通过 `NGPLUS_TEST_REWIND_TARBALL=/path/to/rewind.tgz NGPLUS_TEST_PROFILE_LIFECYCLE=1 node scripts/e2e-turn.mjs --fail-on-skip` 验证 43/43。A profile 同装、B profile 只装 NG+、A 中禁用/重新启用 bundle、单独停用/恢复插件条目后重启，均确认活动清单、客户端模块装载、能力、发送消息和唯一检查点写入者正确。
+- 同次回归：Host 70/70；RC2 和 alpha.1 单插件真实轮次分别 46/46，RC2 + Backup 0.16.0 本地候选 51/51，实际生成并验证备份。未验证不重启的热切换、其他第三方插件及其他系统。

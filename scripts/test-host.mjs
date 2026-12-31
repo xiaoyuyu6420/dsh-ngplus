@@ -182,7 +182,7 @@ async function makeEnv() {
 // ---------------------------------------------------------------------------
 // mock cordis ctx (0.2.1-rc.2 contracts; see header comment)
 // ---------------------------------------------------------------------------
-function createMockContext({ sessionPersistence, workspaceRegistry, profileContext } = {}) {
+function createMockContext({ sessionPersistence, workspaceRegistry, profileContext, pluginInventory } = {}) {
   const handlers = new Map();
   const routes = [];
   const logs = [];
@@ -192,6 +192,7 @@ function createMockContext({ sessionPersistence, workspaceRegistry, profileConte
   if (sessionPersistence !== undefined) services.set("sessionPersistence", sessionPersistence);
   if (workspaceRegistry !== undefined) services.set("workspaceRegistry", workspaceRegistry);
   if (profileContext !== undefined) services.set("profileContext", profileContext);
+  if (pluginInventory !== undefined) services.set("pluginInventory", pluginInventory);
 
   const pushLog = (level) => (...args) => logs.push({ level, message: args.map((v) => (typeof v === "string" ? v : String(v))).join(" ") });
   const logger = { debug: pushLog("debug"), info: pushLog("info"), warn: pushLog("warn"), error: pushLog("error") };
@@ -1436,6 +1437,27 @@ defineCase("Dot coexistence: 其他 profile 同装不禁用当前 NG+", async (e
   const { mock } = await env.start({ sessions: [session], profileContext: { name: "web", dir: active } });
   assert.deepEqual((await mock.api("capabilities", {})).json.value.coinstalled, { rewind: false });
   assert.equal((await mock.api("checkpoints", { sessionId: "s-active-profile" })).json.value.tracking, true);
+});
+
+defineCase("Dot coexistence: 已安装但禁用 Rewind，NG+ 重启后恢复跟踪", async (env) => {
+  const active = join(env.home, "profiles", "web");
+  await mkdir(active, { recursive: true });
+  const ng = "@xiaoyuyu6420/dsh-ngplus", rw = "@xiaoyuyu6420/dsh-rewind";
+  await writeFile(join(active, "package.json"), JSON.stringify({ dependencies: { [ng]: "0.6.0", [rw]: "0.3.9" } }));
+  const session = mkSession({ id: "s-disabled-peer", cwd: await env.ws() });
+  const { mock } = await env.start({ sessions: [session], profileContext: { name: "web", dir: active, startedBundles: [ng, rw] },
+    pluginInventory: { list: async () => ({ entries: [{ moduleName: ng, enabled: true }, { moduleName: rw, enabled: false }] }) } });
+  assert.deepEqual((await mock.api("capabilities", {})).json.value.coinstalled, { rewind: false });
+  mock.emit(session, turnStart(0, 1));
+  await waitFor(() => existsSync(join(env.home, "storages", "dsh-ngplus", "s-disabled-peer", "baseline.json")), "disabled peer no longer blocks baseline");
+});
+
+defineCase("Dot coexistence: 活动清单存在 Rewind 时仍退让", async (env) => {
+  const session = mkSession({ id: "s-runtime-peer", cwd: await env.ws() });
+  const { mock } = await env.start({ sessions: [session], profileContext: { name: "web", dir: join(env.home, "profiles", "web") },
+    pluginInventory: { list: async () => ({ entries: [{ moduleName: "@xiaoyuyu6420/dsh-ngplus", enabled: true }, { moduleName: "@xiaoyuyu6420/dsh-rewind", enabled: true, fiberPhase: "loading" }] }) } });
+  assert.deepEqual((await mock.api("capabilities", {})).json.value.coinstalled, { rewind: true, profile: "web" });
+  assert.equal((await mock.api("checkpoints", { sessionId: "s-runtime-peer" })).json.value.tracking, false);
 });
 
 defineCase("同装检测: profile 里只有二周目时照常跟踪（不误伤）", async (env) => {
