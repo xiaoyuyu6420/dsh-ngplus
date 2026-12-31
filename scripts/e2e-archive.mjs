@@ -664,7 +664,7 @@ async function main() {
     `HTTP ${dExport.status} type=${dExport.headers.get("content-type")} cd=${dExport.headers.get("content-disposition")} bytes=${dExport.buffer.length}`,
   );
 
-  // Validate independent archive tooling, including native Windows bsdtar
+  // Validate independent archive tooling, including native Windows PowerShell
   // when unzip is absent. Compare every extracted byte, not just filenames.
   const zipPath = path.join(homeD, "ngplus-export.zip");
   fs.writeFileSync(zipPath, dExport.buffer);
@@ -672,13 +672,19 @@ async function main() {
   if (unzipCheck.error?.code === "ENOENT" && process.platform === "win32") {
     const externalDir = path.join(homeD, "external-zip-check");
     fs.mkdirSync(externalDir, { recursive: true });
-    const extracted = run("tar.exe", ["-xf", zipPath, "-C", externalDir]);
+    // Git for Windows also ships GNU tar.exe, which interprets C:\ as a remote
+    // host and cannot read ZIPs. Use the OS PowerShell ZIP implementation
+    // directly; pass paths through the environment, not shell-interpolated text.
+    const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const extracted = run(powershell, ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:NGPLUS_TEST_ZIP -DestinationPath $env:NGPLUS_TEST_EXTRACT"], {
+      env: { ...process.env, NGPLUS_TEST_ZIP: zipPath, NGPLUS_TEST_EXTRACT: externalDir }
+    });
     const entries = zipMod.readZip(dExport.buffer);
     const matches = extracted.ok && [...entries].every(([name, { data }]) => {
       const file = path.join(externalDir, ...name.split("/"));
       return fs.existsSync(file) && fs.readFileSync(file).equals(data);
     });
-    check("D3 Windows 系统 tar.exe 可解压 ZIP，所有条目逐字节一致", matches, tail(extracted.stdout + extracted.stderr, 8));
+    check("D3 Windows 系统 Expand-Archive 可解压 ZIP，所有条目逐字节一致", matches, tail(extracted.stdout + extracted.stderr, 8));
   } else if (unzipCheck.error?.code === "ENOENT") {
     if (FAIL_ON_SKIP) check("D3 独立 ZIP 工具可用", false, "unzip 不可用");
     else warn("D3 系统没有 unzip，跳过「第三方工具可读」检查");
