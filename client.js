@@ -169,6 +169,15 @@ window.__ModuleLoader__.load({
       favoriteClickHint: "点一下填入当前输入框",
       favSearchPlaceholder: "搜索标题、摘要、会话 id…",
       favNoMatch: "没有匹配的收藏。",
+      favExport: "导出收藏",
+      favImport: "导入收藏",
+      favExportHint: "下面是当前收藏的 JSON，可手动复制，或点「复制」",
+      favImportHint: "粘贴 JSON 数组（或 { \"favorites\": [...] }），或每行一条收藏",
+      favImportEmpty: "先粘贴要导入的内容。",
+      favImportBadJson: "内容既不是 JSON 数组，也没法按纯文本解析。",
+      favImportNoValid: "没有可导入的有效条目。",
+      favImportDone: "已导入 {added} 条；跳过重复 {dups} 条，超长截断 {truncated} 条，超出上限丢弃 {dropped} 条。",
+      favCountHint: "已收藏 {count} / {limit}",
       phraseSearchPlaceholder: "搜索标题、正文、标签…",
       phraseNoMatch: "没有匹配的提示词。",
       phraseAdd: "新增",
@@ -434,6 +443,15 @@ window.__ModuleLoader__.load({
       favoriteClickHint: "Click to insert into the current composer",
       favSearchPlaceholder: "Search title, summary, session id…",
       favNoMatch: "No matching favorites.",
+      favExport: "Export favorites",
+      favImport: "Import favorites",
+      favExportHint: "JSON for the current favorites below; copy it manually or hit Copy",
+      favImportHint: "Paste a JSON array (or { \"favorites\": [...] }), or one favorite per line",
+      favImportEmpty: "Paste something to import first.",
+      favImportBadJson: "Not a JSON array, and it could not be parsed as plain text.",
+      favImportNoValid: "No valid entries found.",
+      favImportDone: "Imported {added}; skipped {dups} duplicates, truncated {truncated} over the length limit, dropped {dropped} over the limit.",
+      favCountHint: "{count} / {limit} favorites",
       phraseSearchPlaceholder: "Search title, text, tags…",
       phraseNoMatch: "No matching prompts.",
       phraseAdd: "Add",
@@ -814,6 +832,8 @@ window.__ModuleLoader__.load({
     function saveStars(sessionId, arr) { writeStore(starsKey(sessionId), arr.slice(-200)); }
     // ---- 0.5.0 跨会话收藏 / 自定义快捷动作 / 带标题的提示词片段 ----
     const FAVORITES_KEY = "dsh-ngplus.favorites.v1";
+    const FAVORITES_LIMIT = 100;
+    const FAVORITE_TEXT_MAX = 4000;
     const QUICK_ACTIONS_KEY = "dsh-ngplus.quickActions.v1";
     const PHRASES_V2_KEY = "dsh-ngplus.phrases.v1";
     function loadFavorites() {
@@ -822,12 +842,12 @@ window.__ModuleLoader__.load({
       return arr.filter((it) => it !== null && typeof it === "object"
         && typeof it.sessionId === "string" && Number.isInteger(it.turn) && typeof it.text === "string" && it.text.trim() !== "")
         .map((it) => ({ sessionId: it.sessionId, turn: it.turn, text: it.text, at: typeof it.at === "number" ? it.at : 0 }))
-        .slice(-100);
+        .slice(-FAVORITES_LIMIT);
     }
-    function saveFavorites(arr) { writeStore(FAVORITES_KEY, arr.slice(-100)); }
+    function saveFavorites(arr) { writeStore(FAVORITES_KEY, arr.slice(-FAVORITES_LIMIT)); }
     function addFavorite(entry) {
       const arr = loadFavorites().filter((it) => !(it.sessionId === entry.sessionId && it.turn === entry.turn));
-      arr.push({ sessionId: entry.sessionId, turn: entry.turn, text: String(entry.text).slice(0, 4000), at: Date.now() });
+      arr.push({ sessionId: entry.sessionId, turn: entry.turn, text: String(entry.text).slice(0, FAVORITE_TEXT_MAX), at: Date.now() });
       saveFavorites(arr);
     }
     function removeFavorite(sessionId, turn) {
@@ -918,6 +938,38 @@ window.__ModuleLoader__.load({
         for (const line of raw.split("\n")) {
           const p = parsePhraseLine(line);
           if (p !== null) picked.push({ title: p.title, text: p.text, tags: [] });
+        }
+      }
+      return picked;
+    }
+    // 0.7.4：收藏导入。接受 JSON 数组、JSON 对象 { favorites: [...] }，或纯文本行（每行一条，sessionId 记空、turn 记 0）。
+    // 逐条 trim、去空；正文超长截断到 FAVORITE_TEXT_MAX 字并打 truncated 标记；id/at/sessionTitle 等内部字段一律忽略。
+    function parseFavoritesImport(raw) {
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
+      let items;
+      if (Array.isArray(parsed)) items = parsed;
+      else if (parsed !== null && typeof parsed === "object" && Array.isArray(parsed.favorites)) items = parsed.favorites;
+      else if (parsed === undefined) items = null;
+      else throw new Error("not a favorites array");
+      const picked = [];
+      const pushItem = (text, sessionId, turn) => {
+        const clean = typeof text === "string" ? text.trim() : "";
+        if (clean === "") return;
+        const truncated = clean.length > FAVORITE_TEXT_MAX;
+        picked.push({
+          sessionId: typeof sessionId === "string" ? sessionId.trim() : "",
+          turn: Number.isInteger(turn) ? turn : 0,
+          text: clean.slice(0, FAVORITE_TEXT_MAX),
+          truncated
+        });
+      };
+      if (items === null) {
+        for (const line of raw.split("\n")) pushItem(line, "", 0);
+      } else {
+        for (const it of items) {
+          if (it === null || typeof it !== "object") continue;
+          pushItem(it.text, it.sessionId, it.turn);
         }
       }
       return picked;
@@ -1505,6 +1557,9 @@ window.__ModuleLoader__.load({
       const [failed, setFailed] = useState(false);
       const [restOn, setRestOn] = useState(() => restEnabled());
       const [favQuery, setFavQuery] = useState("");
+      const [favIo, setFavIo] = useState(null);
+      const [favImportDraft, setFavImportDraft] = useState("");
+      const [favNote, setFavNote] = useState(null);
       const [phraseIo, setPhraseIo] = useState(null);
       const [importDraft, setImportDraft] = useState("");
       const [phraseNote, setPhraseNote] = useState(null);
@@ -1525,7 +1580,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); };
+      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       useEffect(() => {
@@ -1547,6 +1602,9 @@ window.__ModuleLoader__.load({
         setPhraseQuery("");
         setPhraseTag("");
         setPhraseForm(null);
+        setFavIo(null);
+        setFavImportDraft("");
+        setFavNote(null);
         setView(v);
       };
       const insert = (text) => { void setDraftOn(ctx, sessionId, text); close(); };
@@ -1657,6 +1715,43 @@ window.__ModuleLoader__.load({
         setImportDraft("");
         setPhraseIo(null);
         setPhraseNote({ tone: "info", text: t("phraseImportDone", { added, dups, dropped }) });
+      };
+      // 0.7.4：收藏导出。只输出 text / sessionId / turn，不落内部 id、at 时间戳；sessionTitle 暂不存储，省略。
+      const favExportJson = () => JSON.stringify(favs.map((f) => ({
+        text: f.text,
+        sessionId: f.sessionId,
+        turn: f.turn
+      })), null, 2);
+      const onCopyFavExport = async () => {
+        const ok = await runGuarded(() => copyText(favExportJson()));
+        setFavNote(ok.ok && ok.value === true
+          ? { tone: "info", text: t("copyDone") }
+          : { tone: "error", text: t("copyFailed") });
+      };
+      const onImportFavorites = () => {
+        const raw = favImportDraft.trim();
+        if (raw === "") { setFavNote({ tone: "error", text: t("favImportEmpty") }); return; }
+        let picked;
+        try { picked = parseFavoritesImport(raw); } catch { picked = null; }
+        if (picked === null) { setFavNote({ tone: "error", text: t("favImportBadJson") }); return; }
+        if (picked.length === 0) { setFavNote({ tone: "error", text: t("favImportNoValid") }); return; }
+        const seen = new Set(favs.map((f) => `${f.sessionId}\u0000${f.turn}\u0000${f.text}`));
+        const merged = favs.slice();
+        let added = 0; let dups = 0; let dropped = 0; let truncated = 0;
+        for (const p of picked) {
+          if (p.truncated) truncated += 1;
+          const key = `${p.sessionId}\u0000${p.turn}\u0000${p.text}`;
+          if (seen.has(key)) { dups += 1; continue; }
+          if (merged.length >= FAVORITES_LIMIT) { dropped += 1; continue; }
+          seen.add(key);
+          merged.push({ sessionId: p.sessionId, turn: p.turn, text: p.text, at: Date.now() });
+          added += 1;
+        }
+        saveFavorites(merged);
+        setFavs(merged);
+        setFavImportDraft("");
+        setFavIo(null);
+        setFavNote({ tone: "info", text: t("favImportDone", { added, dups, truncated, dropped }) });
       };
 
       const menuRow = (label, onClick, opts = {}) => h("button", {
@@ -1805,22 +1900,48 @@ window.__ModuleLoader__.load({
                         : stars.map((turn) => h("button", { key: String(turn), type: "button", className: "ngp-row", onClick: () => { jumpToTurn(turn); close(); } },
                             h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
                             h("span", { className: "ngp-row__label" }, t("starTurn", { turn })))),
-                      favs.length > 0 ? h("div", { className: "ngp-menu-group", "data-dsh-ngplus-favorites": "1" },
-                        h("div", { className: "ngp-menu-empty" }, t("favoriteAll")),
-                        h("input", { type: "search", className: "ngp-input", value: favQuery, placeholder: t("favSearchPlaceholder"), "aria-label": t("favSearchPlaceholder"), onChange: (e) => setFavQuery(e.target.value) }),
-                        visibleFavs.length === 0
-                          ? h("div", { className: "ngp-menu-empty" }, t("favNoMatch"))
-                          : visibleFavs.slice().reverse().map((fav) => h("div", { key: `${fav.sessionId}-${fav.turn}`, className: "ngp-fav" },
-                          h("button", {
-                            type: "button", className: "ngp-row ngp-fav__main", title: `${t("favoriteClickHint")}\n${fav.text}`,
-                            onClick: () => insert(fav.text)
-                          },
-                            h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
-                            h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${fav.sessionId.slice(0, 8)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
-                          h("button", {
-                            type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("favoriteRemove"), "aria-label": t("favoriteRemove"),
-                            onClick: () => { removeFavorite(fav.sessionId, fav.turn); setFavs(loadFavorites()); }
-                          }, "×")))) : null)) : null,
+                      h("div", { className: "ngp-menu-group", "data-dsh-ngplus-favorites": "1" },
+                        favIo === "export"
+                          ? h("div", { className: "ngp-menu__body" },
+                              menuRow(t("quickBack"), () => { setFavIo(null); setFavNote(null); }, { icon: ChevronLeftIcon, chevron: false }),
+                              h("div", { className: "ngp-note" }, t("favExportHint")),
+                              h("textarea", { className: "ngp-input ngp-input--area", rows: 8, readOnly: true, value: favExportJson() }),
+                              favNote !== null ? h("div", { className: favNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, favNote.text) : null,
+                              h("div", { className: "ngp-foot" },
+                                h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: () => void onCopyFavExport() }, t("phraseCopy")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setFavIo(null); setFavNote(null); } }, t("cancel"))))
+                          : favIo === "import"
+                            ? h("div", { className: "ngp-menu__body" },
+                                menuRow(t("quickBack"), () => { setFavIo(null); setFavImportDraft(""); setFavNote(null); }, { icon: ChevronLeftIcon, chevron: false }),
+                                h("div", { className: "ngp-note" }, t("favImportHint")),
+                                h("textarea", { className: "ngp-input ngp-input--area", rows: 8, value: favImportDraft, onChange: (e) => setFavImportDraft(e.target.value), placeholder: t("favImportHint") }),
+                                favNote !== null ? h("div", { className: favNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, favNote.text) : null,
+                                h("div", { className: "ngp-foot" },
+                                  h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: onImportFavorites }, t("favImport")),
+                                  h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setFavIo(null); setFavImportDraft(""); setFavNote(null); } }, t("cancel"))))
+                            : h("div", null,
+                                h("div", { className: "ngp-menu-empty" },
+                                  h("span", null, t("favoriteAll")),
+                                  h("span", { className: "ngp-row__hint" }, t("favCountHint", { count: favs.length, limit: FAVORITES_LIMIT }))),
+                                favs.length > 0 ? h("input", { type: "search", className: "ngp-input", value: favQuery, placeholder: t("favSearchPlaceholder"), "aria-label": t("favSearchPlaceholder"), onChange: (e) => setFavQuery(e.target.value) }) : null,
+                                favs.length === 0 ? null
+                                  : visibleFavs.length === 0
+                                    ? h("div", { className: "ngp-menu-empty" }, t("favNoMatch"))
+                                    : visibleFavs.slice().reverse().map((fav) => h("div", { key: `${fav.sessionId}-${fav.turn}`, className: "ngp-fav" },
+                                      h("button", {
+                                        type: "button", className: "ngp-row ngp-fav__main", title: `${t("favoriteClickHint")}\n${fav.text}`,
+                                        onClick: () => insert(fav.text)
+                                      },
+                                        h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
+                                        h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${fav.sessionId.slice(0, 8)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
+                                      h("button", {
+                                        type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("favoriteRemove"), "aria-label": t("favoriteRemove"),
+                                        onClick: () => { removeFavorite(fav.sessionId, fav.turn); setFavs(loadFavorites()); }
+                                      }, "×"))),
+                                favNote !== null ? h("div", { className: favNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, favNote.text) : null,
+                                h("div", { className: "ngp-foot ngp-foot--spaced" },
+                                  h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setFavIo("export"); setFavNote(null); } }, t("favExport")),
+                                  h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setFavIo("import"); setFavImportDraft(""); setFavNote(null); } }, t("favImport"))))))) : null,
         mood !== null ? h("div", { className: "ngp-mood" }, mood.text) : null
       );
     }
