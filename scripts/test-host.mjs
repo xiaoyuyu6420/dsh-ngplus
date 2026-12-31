@@ -28,6 +28,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -2472,6 +2473,91 @@ defineCase("M2 定时备份设置接口: setAutoBackup 写配置并即时生效�
   assert.equal(off.status, 200);
   assert.equal(off.json.value.enabled, false);
   assert.equal((await mock.api("archiveList", {})).json.value.autoBackup.enabled, false);
+});
+
+defineCase("0.3.1 路径归一化: lib/paths 纯函数 + 旧 Windows 反斜杠检查点仍可还原到子目录", async (env) => {
+  const paths = await import(pathToFileURL(join(REPO, "lib", "paths.js")).href);
+  assert.equal(paths.normalizeRelPath("a\\b\\c.txt"), "a/b/c.txt");
+  assert.equal(paths.isSafeRelPath("a/b.txt"), true);
+  assert.equal(paths.isSafeRelPath("a\\b.txt"), true);
+  assert.equal(paths.isSafeRelPath("../x"), false);
+  assert.equal(paths.isSafeRelPath("a/../b"), false);
+  assert.equal(paths.isSafeRelPath("C:/x"), false);
+  assert.equal(paths.isSafeRelPath("/abs"), false);
+  assert.equal(paths.isSafeRelPath("a//b"), false);
+  assert.deepEqual(paths.relPathParts("sub/dir/a.txt"), ["sub", "dir", "a.txt"]);
+  assert.equal(paths.relPathParts("../a"), null);
+  const map = paths.normalizeFileMap({ "sub\\a.txt": { sha: "s1" }, "../evil": { sha: "s2" }, "ok.txt": { sha: "s3" } });
+  assert.deepEqual(Object.keys(map).sort(), ["ok.txt", "sub/a.txt"], "旧反斜杠键归一化，越界键被丢弃");
+
+  const ws = await env.ws("ws-win");
+  const sha = createHash("sha256").update("hello windows").digest("hex");
+  const store = storeDir(env, "s-winlegacy");
+  await mkdir(join(store, "blobs"), { recursive: true });
+  await writeFile(join(store, "blobs", sha), "hello windows");
+  await writeFile(join(store, "baseline.json"), JSON.stringify({ kind: "baseline", turn: 0, endSeq: -1, at: 1, files: { "sub\\a.txt": { sha, size: 13, mtimeMs: 1 } } }));
+  const session = mkSession({ id: "s-winlegacy", cwd: ws, events: [turnStart(0, 1), turnEnd(1, 1)] });
+  const { mock } = await env.start({ sessions: [session] });
+  const restored = await mock.api("restore", { sessionId: "s-winlegacy", baseline: true });
+  assert.equal(restored.status, 200, await dumpApi("restore legacy", restored));
+  assert.deepEqual(restored.json.value.restored, ["sub/a.txt"]);
+  assert.equal(await readFile(join(ws, "sub", "a.txt"), "utf8"), "hello windows", "旧 Windows 反斜杠检查点应还原到子目录");
+});
+
+defineCase("0.3.1 孤儿 blob 回收: 启动清理无引用且超过 1 小时的 blob，保留有引用与新鲜的", async (env) => {
+  const shaRef = createHash("sha256").update("ref").digest("hex");
+  const shaOld = createHash("sha256").update("orphan-old").digest("hex");
+  const shaFresh = createHash("sha256").update("orphan-fresh").digest("hex");
+  const store = storeDir(env, "s-gc");
+  await mkdir(join(store, "blobs"), { recursive: true });
+  await writeFile(join(store, "baseline.json"), JSON.stringify({ kind: "baseline", turn: 0, endSeq: -1, at: 1, files: { "ref.txt": { sha: shaRef, size: 3, mtimeMs: 1 } } }));
+  const old = new Date(Date.now() - 3 * 3600_000);
+  for (const [sha, content, when] of [[shaRef, "ref", old], [shaOld, "orphan-old", old], [shaFresh, "orphan-fresh", new Date()]]) {
+    const file = join(store, "blobs", sha);
+    await writeFile(file, content);
+    await utimes(file, when, when);
+  }
+  await writeFile(join(store, "blobs", "not-a-sha.txt"), "keep");
+  await env.start();
+  await waitFor(() => !existsSync(join(store, "blobs", shaOld)), "孤儿 blob 被清理");
+  assert.equal(existsSync(join(store, "blobs", shaRef)), true, "有引用的 blob 不得删");
+  assert.equal(existsSync(join(store, "blobs", shaFresh)), true, "新鲜的 blob 不得删（避免误删正在写的）");
+  assert.equal(existsSync(join(store, "blobs", "not-a-sha.txt")), true, "非 blob 文件名不得删");
+});
+
+defineCase("0.3.1 存档串行化: 并发 archiveCreate 保留份数剪枝不互相误删，返回的 id 互不相同", async (env) => {
+  await seedArchiveFixture(env);
+  await env.writeConfig({ maxArchives: 2 });
+  const { mock } = await env.start();
+  const results = await Promise.all([
+    mock.api("archiveCreate", { label: "并发-1" }),
+    mock.api("archiveCreate", { label: "并发-2" }),
+    mock.api("archiveCreate", { label: "并发-3" })
+  ]);
+  for (const r of results) assert.equal(r.status, 200, await dumpApi("create", r));
+  const ids = results.map((r) => r.json.value.id);
+  assert.equal(new Set(ids).size, 3, `三次备份 id 应互不相同：${ids}`);
+  const list = await mock.api("archiveList", {});
+  assert.equal(list.json.value.archives.length, 2, "按 maxArchives=2 保留最新两份");
+  assert.deepEqual(list.json.value.archives.map((a) => a.id).sort(), ids.slice(1).sort(), "保留的应是最新两次");
+});
+
+defineCase("0.3.1 存档找回原子性: 中途校验失败不留目标目录与临时目录", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const created = await mock.api("archiveCreate", { label: "原子找回" });
+  assert.equal(created.status, 200, await dumpApi("archiveCreate", created));
+  const id = created.json.value.id;
+  const target = join(env.home, "sessions", "--ws-b--", "session-2");
+  await rm(target, { recursive: true, force: true }); // 先移走原会话，模拟真要找回
+  // 篡改会话在存档里的内容（等长），让找回在校验时失败
+  const bad = join(env.home, "storages", "dsh-ngplus", "archives", id, "files", "sessions", "--ws-b--", "session-2", "session.v4.jsonl.zstd");
+  await writeFile(bad, "tampered!");
+  const res = await mock.api("archiveRestoreSession", { id, workspace: "--ws-b--", sessionId: "session-2" });
+  assert.equal(res.status, 400, await dumpApi("restore tampered", res));
+  assert.equal(existsSync(target), false, "校验失败不得留下目标会话目录");
+  const leftovers = (await readdir(join(env.home, "sessions", "--ws-b--"))).filter((n) => n.includes("ngplus-restore"));
+  assert.deepEqual(leftovers, [], "不得残留临时目录");
 });
 
 // ---------------------------------------------------------------------------

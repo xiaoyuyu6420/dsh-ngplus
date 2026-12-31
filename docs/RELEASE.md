@@ -3,13 +3,13 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.3.0）
+## 1. 渠道一览（0.3.1）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.3.0 已产出 `dsh-ngplus-0.3.0.tgz` | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.3.1 已产出 `dsh-ngplus-0.3.1.tgz`（v0.3.0 同仓库历史） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | ⛔ 未发布，等命名/方向最终确认 | 需要本仓库 `NPM_TOKEN` secret；有效 token 在用户手里（dsh-backup 仓库那份 12-07 更新过、12-29 验证有效） |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
@@ -20,7 +20,7 @@
 ```sh
 node --check index.js && node --check client.js
 node scripts/test-zip.mjs --strict           # 27 条 ZIP 对抗单测
-node scripts/test-host.mjs --strict          # 54 条 host 单测
+node scripts/test-host.mjs --strict          # 58 条 host 单测
 node scripts/check-client-static.mjs --strict # client 静态守卫
 ```
 
@@ -37,17 +37,26 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-turn.mjs
 DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 ```
 
-0.3.0 在两个宿主上重跑全部门禁：ZIP 单测 27/27、host 单测 54/54、client 静态 PASS、契约 20/20、host e2e 20/20、真实轮次 e2e 44/44（0.3.0-rc.5）/42/42（0.4.0-rc.2，G 段删除链路按 0.4 写句柄设计跳过 2 项）、存档 e2e 53/53。详见 `docs/e2e-archive.md`、`docs/HARDENING-0.2.1-m1.md` 与 `docs/m7-m2-m3.md`。
+0.3.1 在三个宿主上重跑全部门禁：ZIP 单测 27/27、host 单测 58/58、client 静态 PASS、契约 20/20（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）、host e2e 20/20、真实轮次 e2e 44/44（0.3.0-rc.5）/42/42（0.4.0-rc.2、0.4.1-alpha.1，G 段删除链路按 0.4 写句柄设计跳过 2 项）、存档 e2e 53/53。详见 `docs/e2e-archive.md`、`docs/0.3.1-hardening.md`、`docs/compat-041.md`。
 引擎的宿主契约复核历史见 compat-rc5 / compat-022 / compat-030 / compat-040 四份文档。
 
 ## 3. npm 发布前置
 
 1. 名字已定：「二周目 NG+」(`dsh-ngplus`)。npm 包名一发基本定死。
 2. 用户把有效 token 存进本仓库：`gh secret set NPM_TOKEN -R xiaoyuyu6420/dsh-ngplus`。
-3. `gh workflow run publish.yml --ref v0.3.0`（或重推 tag）。
+3. `gh workflow run publish.yml --ref v0.3.1`（或重推 tag）。
    publish.yml 对 E404/E403/EOTP 只发 warning 放行，其它错误照常失败。
 
 ## 4. 发版记录
+
+### 0.3.1（2026-12-31）
+
+稳定性补丁：
+- 路径统一：`lib/paths.js` 归一化相对路径为 `/`；旧 Windows 反斜杠检查点读时自动迁移；restore/preview 用安全段解析。
+- 孤儿 blob 启动回收（未引用且超过 1 小时才删）；存档 create/delete 串行化；单会话找回临时目录 + rename 原子化。
+- 兼容：DSH 0.4.1-alpha.1 契约 20/20、e2e-host 20/20、e2e-turn 42/42、e2e-archive 53/53；`engines.dsh` 增加 `>=0.4.1-alpha.1 <0.4.2-0`。
+- 测试：host 单测 54 → 58（+4）；文档 `docs/0.3.1-hardening.md`、`docs/compat-041.md`；README/README.en/PLAN 同步。
+- 门禁：ZIP 27/27、host 58/58、client 静态 PASS、契约 20/20、host e2e 20/20、e2e-turn 44/44（0.3）/42/42（0.4、0.4.1）、e2e-archive 53/53。
 
 ### 0.3.0（2026-12-31）
 

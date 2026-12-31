@@ -13,6 +13,7 @@ import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 import { buildZip, readZip, isSafeZipEntryName, ZipError } from "./lib/zip.js";
 import { isProbablyBinary, diffLines } from "./lib/diff.js";
+import { normalizeRelPath, isSafeRelPath, normalizeFileMap, relPathParts } from "./lib/paths.js";
 
 const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
@@ -97,7 +98,8 @@ function isIgnored(relPath, ignoreNames, ignorePatterns, isDir, gitignoreRules) 
 
 function toRelative(root, absolute) {
   const rel = relative(root, absolute);
-  return rel === "" ? "." : rel;
+  // 统一用 `/`：Windows 的 `a\b.txt` 与 POSIX 的 `a/b.txt` 在检查点/清单/忽略规则里视为同一条路径。
+  return rel === "" ? "." : normalizeRelPath(rel);
 }
 
 /** Whether `target` equals `root` or lies below it (both resolved absolute paths). */
@@ -145,6 +147,24 @@ async function sweepStaleTmp(root) {
       try { await rm(abs, { force: true }); } catch {}
     }
   }
+}
+
+/** 启动时清扫所有会话检查点目录里无引用的孤儿 blob（只删超过 1 小时没人引用的）。 */
+async function sweepOrphanBlobs(root, { minAgeMs = 3600_000, now = Date.now() } = {}) {
+  let entries;
+  try { entries = await readdir(root, { withFileTypes: true }); } catch { return 0; }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    if (entry.name === "archives" || entry.name === "recycle" || entry.name === "exports" || entry.name.startsWith(".") || !isSafeStorageSegment(entry.name)) continue;
+    const dir = join(root, entry.name);
+    const reader = new CheckpointStore(dir, dir, {});
+    try {
+      const result = await reader.collectGarbage({ minAgeMs, now });
+      removed += result.removed;
+    } catch {}
+  }
+  return removed;
 }
 
 async function walkWorkspace(root, options = {}, previousFiles) {
@@ -256,10 +276,46 @@ class CheckpointStore {
   async getBlob(sha) {
     try { return await readFile(this.blobPath(sha)); } catch { return null; }
   }
+  /**
+   * 0.3.1 O1：回收没有检查点引用的孤儿 blob（崩溃残留 / 重写检查点后遗留）。
+   * 只删 mtime 早于 minAgeMs 的文件，避免误删正在写入的 blob；只认 64 位 hex 文件名。
+   */
+  async collectGarbage({ minAgeMs = 3600_000, now = Date.now() } = {}) {
+    await this.loadBaseline();
+    await this.loadTurns();
+    const referenced = new Set();
+    const snapshots = [this.baseline, ...this.turns.values()];
+    for (const cp of snapshots) {
+      if (cp === null || typeof cp !== "object" || cp.files === null || typeof cp.files !== "object") continue;
+      for (const file of Object.values(cp.files)) {
+        if (typeof file?.sha === "string") referenced.add(file.sha);
+      }
+    }
+    let names;
+    try { names = await readdir(this.blobsDir()); } catch { return { removed: 0, kept: referenced.size }; }
+    let removed = 0;
+    for (const name of names) {
+      if (!/^[0-9a-f]{64}$/.test(name) || referenced.has(name)) continue;
+      const abs = join(this.blobsDir(), name);
+      try {
+        const info = await stat(abs);
+        if (!info.isFile() || now - info.mtimeMs < minAgeMs) continue;
+        await rm(abs, { force: true });
+        removed += 1;
+      } catch {}
+    }
+    if (removed > 0) this.blobBytesLoaded = false;
+    return { removed, kept: referenced.size };
+  }
   async loadBaseline() {
     if (this.baselineLoaded) return;
     this.baselineLoaded = true;
-    try { this.baseline = JSON.parse(await readFile(this.baselinePath(), "utf8")); } catch { this.baseline = undefined; }
+    try {
+      this.baseline = JSON.parse(await readFile(this.baselinePath(), "utf8"));
+      if (this.baseline !== null && typeof this.baseline === "object" && this.baseline.files !== undefined) {
+        this.baseline.files = normalizeFileMap(this.baseline.files);
+      }
+    } catch { this.baseline = undefined; }
   }
   async loadTurns() {
     if (this.turnsLoaded) return;
@@ -271,7 +327,8 @@ class CheckpointStore {
       if (m === null) continue;
       try {
         const cp = JSON.parse(await readFile(join(this.dir, n), "utf8"));
-        this.turns.set(cp.turn, cp);
+        if (cp !== null && typeof cp === "object" && cp.files !== undefined) cp.files = normalizeFileMap(cp.files);
+        if (Number.isInteger(cp?.turn)) this.turns.set(cp.turn, cp);
       } catch {}
     }
   }
@@ -360,9 +417,13 @@ class CheckpointStore {
     const deleted = [];
     const skipped = [];
     const dryRun = options.dryRun === true;
-    const absolute = (rel) => resolve(this.root, rel);
+    const absolute = (rel) => {
+      const parts = relPathParts(rel);
+      return parts === null ? null : resolve(this.root, ...parts);
+    };
     const within = (rel) => {
       const abs = absolute(rel);
+      if (abs === null) return false;
       if (this.options.excludeRoots.some((excluded) => isSameOrInside(abs, excluded))) return false;
       return isSameOrInside(abs, this.root);
     };
@@ -406,7 +467,9 @@ class CheckpointStore {
     const checkpoint = target.checkpoint;
     const current = await walkWorkspace(this.root, this.options);
     const within = (rel) => {
-      const abs = resolve(this.root, rel);
+      const parts = relPathParts(rel);
+      if (parts === null) return false;
+      const abs = resolve(this.root, ...parts);
       if (this.options.excludeRoots.some((excluded) => isSameOrInside(abs, excluded))) return false;
       return isSameOrInside(abs, this.root);
     };
@@ -650,8 +713,20 @@ async function listArchiveManifests() {
   return out;
 }
 
+// 0.3.1 O4：存档写操作串行化（同一进程内 create/delete 不交错），避免保留份数剪枝互相误删较新的存档。
+let archiveWriteChain = Promise.resolve();
+function runArchiveWrite(task) {
+  const next = archiveWriteChain.then(task, task);
+  archiveWriteChain = next.catch(() => void 0);
+  return next;
+}
+
 /** Copy sessions, settings and skills into a fresh archive directory; prune archives beyond the retention cap. */
 async function createArchive(label, maxArchives) {
+  return await runArchiveWrite(() => createArchiveInner(label, maxArchives));
+}
+
+async function createArchiveInner(label, maxArchives) {
   const home = dshHome();
   const sources = [];
   sources.push(...await collectArchiveSources(join(home, "sessions"), "sessions"));
@@ -739,6 +814,10 @@ async function restoreArchiveSession(id, workspace, sessionId) {
   if (entries.length === 0) throw new BadRequestError("存档里没有这条会话");
   const targetRoot = join(dshHome(), "sessions", workspace, sessionId);
   if (await pathExists(targetRoot)) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
+  // 0.3.1 O6：先写同目录临时目录，全部文件校验写完后一次 rename 到目标；失败只清临时目录。
+  const parentDir = dirname(targetRoot);
+  await mkdir(parentDir, { recursive: true });
+  const staging = join(parentDir, `.${sessionId}.ngplus-restore-${randomBytes(4).toString("hex")}`);
   let restored = 0;
   let bytes = 0;
   try {
@@ -749,14 +828,16 @@ async function restoreArchiveSession(id, workspace, sessionId) {
       const buffer = await readFile(src);
       const sha = createHash("sha256").update(buffer).digest("hex");
       if (sha !== entry.sha256) throw new BadRequestError(`归档文件校验失败，已中止：${entry.path}`);
-      const dest = join(targetRoot, ...rest.split("/"));
+      const dest = join(staging, ...rest.split("/"));
       await mkdir(dirname(dest), { recursive: true });
-      await writeFile(dest, buffer);
+      await writeAtomic(dest, buffer);
       restored += 1;
       bytes += buffer.length;
     }
+    if (await pathExists(targetRoot)) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
+    await rename(staging, targetRoot);
   } catch (error) {
-    try { await rm(targetRoot, { recursive: true, force: true }); } catch {}
+    try { await rm(staging, { recursive: true, force: true }); } catch {}
     throw error;
   }
   return { ok: true, id, workspace, sessionId, restored, bytes };
@@ -793,9 +874,11 @@ async function drillArchive(id) {
 }
 
 async function deleteArchive(id) {
-  await readManifest(id);
-  await rm(archiveDirOf(id), { recursive: true, force: true });
-  return { ok: true, id };
+  return await runArchiveWrite(async () => {
+    await readManifest(id);
+    await rm(archiveDirOf(id), { recursive: true, force: true });
+    return { ok: true, id };
+  });
 }
 
 // ---- 0.3.0 导出 / 导入（ZIP，只收二周目自有数据） ----
@@ -1261,8 +1344,8 @@ function apply(ctx) {
   const stores = new Map();
   const chains = new Map();
   let configPromise = null;
-  // 清理上次崩溃残留的 *.tmp（异步，不阻塞事件注册）。
-  void sweepStaleTmp(storageRoot());
+  // 清理上次崩溃残留的 *.tmp 与无引用的孤儿 blob（异步，不阻塞事件注册）。
+  void sweepStaleTmp(storageRoot()).then(() => sweepOrphanBlobs(storageRoot())).catch(() => undefined);
   const config = () => { configPromise ??= loadConfig(); return configPromise; };
   // 同装检测在 apply 时异步做完；在结果出来之前按「未同装」处理。
   const coinstallReady = coinstallInfo().catch(() => ({ rewind: false }));

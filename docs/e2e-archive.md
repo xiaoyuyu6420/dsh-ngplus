@@ -87,7 +87,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh \
 | 宿主 CLI | `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` | `/tmp/dsh040-install/node_modules/.bin/dsh` |
 | `node --check index.js && node --check client.js` | OK | OK |
 | `test-zip.mjs --strict`（ZIP 对抗单测，离线） | 27/27 | 27/27 |
-| `test-host.mjs --strict`（mock 单测，离线） | 54/54 | 54/54 |
+| `test-host.mjs --strict`（mock 单测，离线） | 58/58 | 58/58 |
 | `check-client-static.mjs --strict`（离线） | PASS（FAIL=0 WARN=0） | PASS（FAIL=0 WARN=0） |
 | `check-runtime-contract.mjs`（默认 asar / `--checkout`） | 20/20 | 20/20 |
 | `e2e-host.mjs`（boot / bundle / 鉴权） | 20/20 | 20/20 |

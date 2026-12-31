@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-当前版本 0.3.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+当前版本 0.3.1：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.3.1 是稳定性补丁：检查点与归档的相对路径统一用 `/`（旧 Windows 反斜杠检查点读时自动归一化、仍可还原到子目录）；启动时回收无引用且超过 1 小时的孤儿 blob；存档备份/删除串行化，并发备份不再互相误删保留份数；单会话找回先写临时目录再原子切换；补测 0.4.1-alpha.1 并在 `engines.dsh` 声明。
 
 0.3.0 相比 0.2.1 新增：ZIP 导出/导入（换机迁移，先预览再写、不覆盖同名文件）；分叉映射 `lineage.json` 与会话头部「二周目图谱」面板；回退前文件 diff 预览；归档会话治理（搜索、取消归档、删除进回收站、还原、清除）；图谱面板里的「轮次读数」（逐轮 token 输入/输出、耗时、改动文件；不显示花费，模型没上报就写「token 未上报」）；定时备份（只备二周目自有数据，默认关，可设间隔，错过周期只补跑一次，失败退避重试）；`scripts/rescue.mjs` 离线救援脚本（不启动 DSH 也能列备份、校验、找回单条会话）。
 
@@ -52,14 +54,14 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ## 安装
 
-适配 DSH 0.3.x 和 0.4.0-rc.x（两个宿主都做过完整真机测试，契约复核记录在 [docs/](docs/) 里：[0.2.1-rc.2 → rc.5](docs/compat-rc5.md)、[0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md)、[0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md)、[0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md)）。
+适配 DSH 0.3.x、0.4.0-rc.x 和 0.4.1-alpha.1（都做过真机测试，契约复核记录在 [docs/](docs/) 里：[0.2.1-rc.2 → rc.5](docs/compat-rc5.md)、[0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md)、[0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md)、[0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md)、[0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md)）。
 
 ```sh
 # GitHub 直装
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.3.0/dsh-ngplus-0.3.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.3.1/dsh-ngplus-0.3.1.tgz
 ```
 
 桌面端：设置 → 插件 → 添加插件，填仓库地址或 tarball 本地路径，装完完全退出再打开。
@@ -107,19 +109,21 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 - rescue 脚本只找回会话日志（跳过 `session.lock`），不恢复设置、技能、检查点和存档。
 - 同装退让只看同一个 profile 的 `package.json`；跨 profile 各装一个互不影响。
 - 压缩（compaction）之后的轮次边界以宿主日志为准。
+- Windows 上相对路径统一用 `/` 存储（`lib/paths.js`）；旧版本写的反斜杠检查点会在读取时归一化，但只针对本机工作区，跨机请走 ZIP 导出导入。
+- 启动时的孤儿 blob 回收只删超过 1 小时且无检查点引用的 blob；不会在运行中主动扫描。
 
 ## 测试
 
-0.3.0 在两个宿主上重跑全部门禁：
+0.3.1 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
 
-| 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2 |
+| 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|
 | ZIP 对抗单测 | 27/27 | 27/27 |
-| host 单测（含 M1/M4/M5/M6/M7/M8/M2/M3 与加固回归） | 54/54 | 54/54 |
+| host 单测（含 M1/M4/M5/M6/M7/M8/M2/M3 与 0.3.1 稳定性回归） | 58/58 | 58/58（0.4.1-alpha.1 同为 58/58） |
 | client 静态守卫 | PASS | PASS |
 | 运行时契约（含 C13 头部槽） | 20/20 | 20/20 |
 | host e2e（隔离 profile 真装真启） | 20/20 | 20/20 |
-| 真实轮次 e2e（假模型两轮 + 分叉映射 + diff 预览 + 归档治理 + 轮次读数） | 44/44 | 42/42（G 段删除链路按 0.4 写句柄设计跳过 2 项） |
+| 真实轮次 e2e（假模型两轮 + 分叉映射 + diff 预览 + 归档治理 + 轮次读数） | 44/44 | 42/42（0.4.1-alpha.1 同 42/42；G 段删除链路按 0.4 写句柄设计跳过 2 项） |
 | 存档 e2e（备份/校验/增改/演练/找回/删除/导出导入对抗） | 53/53 | 53/53 |
 
 跑法见 [docs/RELEASE.md](docs/RELEASE.md)。
