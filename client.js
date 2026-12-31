@@ -899,7 +899,9 @@ window.__ModuleLoader__.load({
     const CMP_REPORT_SEG_LIMIT = 4_000; // 单段问 / 答封顶
 
     function cmpReportShortId(id) {
-      const s = typeof id === "string" ? id : "";
+      let s = typeof id === "string" ? id : "";
+      // 0.7.5 走查修复：会话 id 常以 session- / demo- 开头，直接取前 8 位会得到 "session-"，两条分支无法区分
+      s = s.replace(/^(?:session|demo)-/, "") || s;
       return s.slice(0, 8) || "—";
     }
     function cmpReportSeg(text) {

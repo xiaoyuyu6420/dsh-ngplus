@@ -194,6 +194,14 @@ const plugin = entry.factory((specifier) => {
 });
 
 check("plugin 暴露纯函数 buildCompareReport", typeof plugin.buildCompareReport === "function");
+{
+  const pre = plugin.buildCompareReport({
+    compare: { left: { sessionId: "session-e6d7ee31-b846-4ba3-b070-f9616ec25ecf", turns: [] }, right: { sessionId: "demo-717497bf-664b-40de-860d-479b811ad7f8", turns: [] }, sharedTurns: 0, divergenceTurn: null, identical: true, relation: null },
+    readLeft: null, readRight: null, nowISO: "t", strings: plainStrings
+  });
+  check("0.7.5 走查回归：session-/demo- 前缀不导致两侧短 id 撞成 session-", pre.markdown.includes("#e6d7ee31") && pre.markdown.includes("#717497bf") && !pre.markdown.includes("#session-"), pre.markdown.slice(0, 160));
+  check("0.7.5 走查回归：下载文件名带去前缀短 id", pre.fileName === "ngplus-compare-e6d7ee31-717497bf.md", pre.fileName);
+}
 
 const registrations = [];
 const ctx = {
