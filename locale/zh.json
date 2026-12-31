@@ -212,6 +212,7 @@
   "compareIdentical": "两条会话当前记录一致，没有分叉后的新内容",
   "compareUsageLine": "{turns} 轮 · 入 {input} · 出 {output} · 耗时 {dur} · 改动 {files}",
   "compareUsageNoTokens": "{turns} 轮 · token 未上报 · 耗时 {dur} · 改动 {files}",
+  "compareUsagePartial": "{turns} 轮（{missing} 轮 token 未上报） · 入 {input} · 出 {output} · 耗时 {dur} · 改动 {files}",
   "compareTurnMeta": "耗时 {dur} · 入 {input} / 出 {output} · 改动 {files}",
   "compareTurnNoTokens": "耗时 {dur} · token 未上报 · 改动 {files}",
   "comparePickHint": "点节点选择两条要对比的分支（最多两条）",

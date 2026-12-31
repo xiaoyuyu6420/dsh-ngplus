@@ -212,6 +212,7 @@
   "compareIdentical": "Both sessions currently have identical records — nothing diverged yet",
   "compareUsageLine": "{turns} turns · in {input} · out {output} · took {dur} · {files} files changed",
   "compareUsageNoTokens": "{turns} turns · token usage not reported · took {dur} · {files} files changed",
+  "compareUsagePartial": "{turns} turns ({missing} without token usage) · in {input} · out {output} · took {dur} · {files} files changed",
   "compareTurnMeta": "took {dur} · in {input} / out {output} · {files} files changed",
   "compareTurnNoTokens": "took {dur} · token usage not reported · {files} files changed",
   "comparePickHint": "Click nodes to pick two branches to compare (max 2)",

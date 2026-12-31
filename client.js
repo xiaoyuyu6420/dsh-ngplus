@@ -268,6 +268,7 @@ window.__ModuleLoader__.load({
       compareIdentical: "两条会话当前记录一致，没有分叉后的新内容",
       compareUsageLine: "{turns} 轮 · 入 {input} · 出 {output} · 耗时 {dur} · 改动 {files}",
       compareUsageNoTokens: "{turns} 轮 · token 未上报 · 耗时 {dur} · 改动 {files}",
+      compareUsagePartial: "{turns} 轮（{missing} 轮 token 未上报） · 入 {input} · 出 {output} · 耗时 {dur} · 改动 {files}",
       compareTurnMeta: "耗时 {dur} · 入 {input} / 出 {output} · 改动 {files}",
       compareTurnNoTokens: "耗时 {dur} · token 未上报 · 改动 {files}",
       comparePickHint: "点节点选择两条要对比的分支（最多两条）",
@@ -498,6 +499,7 @@ window.__ModuleLoader__.load({
       compareIdentical: "Both sessions currently have identical records — nothing diverged yet",
       compareUsageLine: "{turns} turns · in {input} · out {output} · took {dur} · {files} files changed",
       compareUsageNoTokens: "{turns} turns · token usage not reported · took {dur} · {files} files changed",
+      compareUsagePartial: "{turns} turns ({missing} without token usage) · in {input} · out {output} · took {dur} · {files} files changed",
       compareTurnMeta: "took {dur} · in {input} / out {output} · {files} files changed",
       compareTurnNoTokens: "took {dur} · token usage not reported · {files} files changed",
       comparePickHint: "Click nodes to pick two branches to compare (max 2)",
@@ -2225,19 +2227,22 @@ window.__ModuleLoader__.load({
       const readOf = (tl) => {
         if (tl === null || typeof tl !== "object" || !Array.isArray(tl.turns)) return null;
         const byTurn = new Map();
-        let duration = 0; let input = 0; let output = 0; let files = 0; let anyUsage = false;
+        let duration = 0; let input = 0; let output = 0; let files = 0; let anyUsage = false; let reported = 0; let total = 0;
         for (const row of tl.turns) {
           if (row === null || typeof row !== "object") continue;
+          total += 1;
           byTurn.set(row.turn, row);
           if (typeof row.durationMs === "number" && Number.isFinite(row.durationMs)) duration += row.durationMs;
           files += Number.isInteger(row.changedFiles?.total) ? row.changedFiles.total : 0;
           if (row.usageReported === true && row.tokens !== null && typeof row.tokens === "object") {
             anyUsage = true;
+            reported += 1;
             input += Number.isFinite(row.tokens.input) ? row.tokens.input : 0;
             output += Number.isFinite(row.tokens.output) ? row.tokens.output : 0;
           }
         }
-        return { byTurn, duration, input, output, files, anyUsage, count: tl.turns.length };
+        // 0.6.3：部分回合没有 token 上报时，汇总必须写明缺了几轮，不能把已上报的合计当成整条分支的总量
+        return { byTurn, duration, input, output, files, anyUsage, count: total, missing: total - reported };
       };
 
       const togglePick = (node) => {
@@ -2451,7 +2456,9 @@ window.__ModuleLoader__.load({
         const column = (side, sess, turns) => {
           const read = readOf(side === "left" ? cmpRead.left : cmpRead.right);
           const usageText = read === null ? "" : (read.anyUsage
-            ? T("compareUsageLine", { turns: read.count, input: fmtCount(read.input), output: fmtCount(read.output), dur: fmtDuration(read.duration), files: read.files })
+            ? (read.missing > 0
+              ? T("compareUsagePartial", { turns: read.count, missing: read.missing, input: fmtCount(read.input), output: fmtCount(read.output), dur: fmtDuration(read.duration), files: read.files })
+              : T("compareUsageLine", { turns: read.count, input: fmtCount(read.input), output: fmtCount(read.output), dur: fmtDuration(read.duration), files: read.files }))
             : T("compareUsageNoTokens", { turns: read.count, dur: fmtDuration(read.duration), files: read.files }));
           return h("div", { className: "ngp-cmp-col", "data-dsh-ngplus-compare-side": side },
           h("div", { className: "ngp-cmp-colhead" },
