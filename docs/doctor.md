@@ -14,7 +14,7 @@ node scripts/doctor.mjs --fix           # 清理 *.tmp、>1 小时孤儿 blob、
 | 项 | 说明 |
 |---|---|
 | 检查点 | `baseline.json` / `turn-N.json` 能否解析、`files` 是否存在；引用的 blob 是否齐全；blob 内容 sha256 是否等于文件名 |
-| 孤儿 blob | 没有检查点引用、文件名不是 64 位 hex 的 blob；`--fix` 只删 mtime 超过 1 小时的孤儿 blob（与宿主启动清理同一口径） |
+| 孤儿 blob | 没有检查点引用、文件名不是 64 位 hex 的 blob；`--fix` 只删 mtime 超过 1 小时的孤儿 blob（与宿主启动清理同一口径；检查点引用不完整时不删任何 blob） |
 | 存档 | `archives/<id>/manifest.json` 能否解析、id 是否一致、entries 路径是否安全、文件是否缺失 / 大小不符 / sha256 不符 |
 | 配置与图谱 | `config.json` / `lineage.json` 能否解析 |
 | 临时物 | `*.tmp`、`.session.ngplus-restore-*` 半成品目录（`--fix` 清理） |

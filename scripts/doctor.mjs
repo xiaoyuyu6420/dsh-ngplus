@@ -12,10 +12,10 @@
 //   --json          机器可读输出
 //   --fix           清理 *.tmp、孤儿 blob（>1 小时）、半成品临时目录；其余问题只报告不修
 // 退出码：0 健康；2 发现问题（--fix 后仍有问题同样返回 2）；1 用法错误。
-import { createHash } from "node:crypto";
 import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { inspectArchiveEntries, readArchiveFile, hashArchiveFile, checkedPath } from "../lib/archive-safety.js";
 
 const ARGS = process.argv.slice(2);
 if (ARGS.includes("--help") || ARGS.includes("-h")) { console.log("用法：node scripts/doctor.mjs [--home <目录>] [--json] [--fix]"); process.exit(0); }
@@ -32,7 +32,6 @@ const SEG = (s) => typeof s === "string" && s !== "" && s !== "." && s !== ".." 
 const report = { home: HOME, root: ROOT, exists: false, checkpoints: { sessions: 0, snapshots: 0, referencedBlobs: 0, corruptFiles: [], missingBlobs: [], corruptBlobs: [] }, orphans: [], archives: { ok: 0, bad: [] }, config: "absent", lineage: "absent", fixed: [], problems: 0 };
 const problem = (msg) => { report.problems += 1; report._issues ??= []; report._issues.push(msg); };
 
-async function sha256File(abs) { return createHash("sha256").update(await readFile(abs)).digest("hex"); }
 async function safeStat(abs) { try { return await stat(abs); } catch { return null; } }
 async function sweepTmp(dir) {
   let names; try { names = await readdir(dir, { withFileTypes: true }); } catch { return; }
@@ -46,21 +45,25 @@ async function sweepTmp(dir) {
 async function checkCheckpointDir(dir) {
   const referenced = new Set();
   const files = (await readdir(dir)).filter((n) => n === "baseline.json" || /^turn-\d+\.json$/.test(n));
+  let complete = files.length > 0;
   for (const name of files) {
     let cp;
-    try { cp = JSON.parse(await readFile(join(dir, name), "utf8")); } catch { report.checkpoints.corruptFiles.push(name); problem(`检查点 JSON 损坏：${dir}/${name}`); continue; }
-    if (cp === null || typeof cp !== "object" || cp.files === null || typeof cp.files !== "object") { report.checkpoints.corruptFiles.push(name); problem(`检查点缺少 files：${dir}/${name}`); continue; }
+    try { cp = JSON.parse((await readArchiveFile(HOME, join(dir, name))).toString("utf8")); } catch { complete=false; report.checkpoints.corruptFiles.push(name); problem(`检查点 JSON 损坏：${dir}/${name}`); continue; }
+    if (cp === null || typeof cp !== "object" || cp.files === null || typeof cp.files !== "object" || Array.isArray(cp.files)) { complete=false; report.checkpoints.corruptFiles.push(name); problem(`检查点缺少 files：${dir}/${name}`); continue; }
     report.checkpoints.snapshots += 1;
-    for (const file of Object.values(cp.files)) if (typeof file?.sha === "string" && HEX64.test(file.sha)) referenced.add(file.sha);
+    for (const file of Object.values(cp.files)) {
+      if (!file || typeof file!=="object" || (file.sha!==undefined && file.sha!==null && (typeof file.sha!=="string" || !HEX64.test(file.sha)))) { complete=false; problem(`检查点引用损坏：${dir}/${name}`); continue; }
+      if (typeof file.sha === "string") referenced.add(file.sha);
+    }
   }
   report.checkpoints.referencedBlobs += referenced.size;
   const blobsDir = join(dir, "blobs");
-  let blobs = []; try { blobs = await readdir(blobsDir); } catch {}
+  let blobs = []; try { blobs = await readdir((await checkedPath(HOME,blobsDir,"directory")).path); } catch (e) { if(e.code!=="ENOENT") problem(`无法安全读取 blob 目录：${dir}`); }
   for (const sha of referenced) if (!blobs.includes(sha)) { report.checkpoints.missingBlobs.push({ dir, sha }); problem(`缺少 blob：${dir}/blobs/${sha}`); }
   for (const name of blobs) {
     if (!HEX64.test(name)) { report.orphans.push({ path: join(blobsDir, name), reason: "非 64 位 hash 文件名" }); continue; }
-    if (!referenced.has(name)) { report.orphans.push({ path: join(blobsDir, name), reason: "未被引用" }); continue; }
-    try { if (await sha256File(join(blobsDir, name)) !== name) { report.checkpoints.corruptBlobs.push(name); problem(`blob 内容与 hash 不符：${dir}/blobs/${name}`); } } catch { report.checkpoints.missingBlobs.push({ dir, sha: name }); }
+    if (!referenced.has(name)) { report.orphans.push({ path: join(blobsDir, name), reason: complete ? "未被引用" : "引用不完整，保留" }); continue; }
+    try { if ((await hashArchiveFile(HOME,join(blobsDir,name))).sha256 !== name) { report.checkpoints.corruptBlobs.push(name); problem(`blob 内容与 hash 不符：${dir}/blobs/${name}`); } } catch { report.checkpoints.missingBlobs.push({ dir, sha: name }); problem(`无法安全读取 blob：${dir}/${name}`); }
   }
 }
 
@@ -70,17 +73,17 @@ async function checkArchives() {
   for (const id of names) {
     const dir = join(root, id);
     try {
-      const info = await stat(dir); if (!info.isDirectory()) continue;
-      const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
-      if (manifest === null || typeof manifest !== "object" || manifest.id !== id || !Array.isArray(manifest.entries)) throw new Error("manifest 不一致");
-      const bad = [];
-      for (const entry of manifest.entries) {
-        if (typeof entry?.path !== "string" || entry.path.startsWith("/") || entry.path.includes("\\") || entry.path.split("/").some((p) => p === "" || p === "." || p === "..")) { bad.push(`非法路径 ${entry?.path}`); continue; }
+      await checkedPath(HOME, dir, "directory");
+      const manifest = JSON.parse((await readArchiveFile(HOME, join(dir, "manifest.json"))).toString("utf8"));
+      if (manifest === null || typeof manifest !== "object" || manifest.schema !== 1 || manifest.id !== id || !Array.isArray(manifest.entries)) throw new Error("manifest 不一致");
+      const {valid, issues} = inspectArchiveEntries(manifest.entries);
+      const bad = issues.map(key => `清单损坏 ${key}`);
+      for (const entry of valid) {
         const abs = join(dir, "files", ...entry.path.split("/"));
-        const fi = await safeStat(abs);
-        if (fi === null) { bad.push(`缺失 ${entry.path}`); continue; }
-        if (fi.size !== entry.size) { bad.push(`大小不符 ${entry.path}`); continue; }
-        if (typeof entry.sha256 === "string" && (await sha256File(abs)) !== entry.sha256) bad.push(`sha256 不符 ${entry.path}`);
+        let actual;
+        try { actual=await hashArchiveFile(HOME, abs); } catch { bad.push(`无法安全读取 ${entry.path}`); continue; }
+        if (actual.size !== entry.size) { bad.push(`大小不符 ${entry.path}`); continue; }
+        if (actual.sha256 !== entry.sha256) bad.push(`sha256 不符 ${entry.path}`);
       }
       if (bad.length > 0) { report.archives.bad.push({ id, issues: bad }); problem(`存档 ${id} 校验失败：${bad[0]}`); } else report.archives.ok += 1;
     } catch (e) { report.archives.bad.push({ id, issues: [String(e?.message ?? e)] }); problem(`存档 ${id} 无法读取：${e?.message ?? e}`); }
@@ -88,9 +91,10 @@ async function checkArchives() {
 }
 
 async function main() {
-  const rootInfo = await safeStat(ROOT);
-  report.exists = rootInfo?.isDirectory() === true;
-  if (!report.exists) { finish(); return; }
+  try { await checkedPath(HOME,ROOT,"directory"); report.exists=true; } catch(e) {
+    if(e.code!=="ENOENT") problem("二周目数据目录不是安全的本地目录，未读取或修复");
+    finish(); return;
+  }
   const entries = await readdir(ROOT, { withFileTypes: true });
   for (const e of entries) {
     const abs = join(ROOT, e.name);

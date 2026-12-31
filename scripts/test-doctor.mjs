@@ -63,6 +63,12 @@ function healthy(name) {
 // 11 人类可读输出
 { const { h } = healthy("human"); const r = spawnSync(process.execPath, [DOCTOR, "--home", h], { encoding: "utf8" }); check("11 文本输出含结论健康", r.status === 0 && r.stdout.includes("结论：健康"), r.stdout); }
 
+
+// 12 damaged snapshot may reference a blob; --fix must preserve it.
+{ const {h,r}=healthy("uncertain"); const blob=path.join(r,"s1","blobs","b".repeat(64)); fs.writeFileSync(blob,"unknown reference"); const old=new Date(Date.now()-3*3600000); fs.utimesSync(blob,old,old); fs.writeFileSync(path.join(r,"s1","turn-3.json"),"{bad"); const o=run(h,["--fix"]); check("12 corrupted snapshot conserves possible references",o.code===2&&fs.existsSync(blob)&&o.json.orphans.some(x=>x.reason==="引用不完整，保留"),JSON.stringify(o.json)); }
+// 13 archive sha and duplicates must fail offline too.
+{ const {h,r}=healthy("bad-manifest"); const file=path.join(r,"archives","20261231-120000-abcd","manifest.json"); const m=JSON.parse(fs.readFileSync(file,"utf8")); delete m.entries[0].sha256; m.entries.push({...m.entries[0]}); fs.writeFileSync(file,JSON.stringify(m)); const o=run(h); check("13 invalid archive manifest rejects",o.code===2&&o.json.archives.bad.length===1,JSON.stringify(o.json)); }
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`[test-doctor] 结果：${pass} 通过 / ${fail} 失败（共 ${pass + fail}）`);
 process.exit(fail === 0 ? 0 : 1);

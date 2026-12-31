@@ -6,7 +6,7 @@ A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in 
 
 0.6.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
 
-0.6.0 adds `scripts/doctor.mjs`, an offline health check: without starting DSH, it verifies that checkpoints' blobs exist and match their content hash, archive files are intact, and config/lineage parse. `--fix` only removes temp files and orphan blobs older than one hour; everything else is reported, not modified.
+0.6.0 adds `scripts/doctor.mjs`, an offline health check: without starting DSH, it verifies that checkpoints' blobs exist and match their content hash, archive files are intact, and config/lineage parse. `--fix` only removes temp files and orphan blobs older than one hour when checkpoint references are complete; damaged checkpoints block orphan cleanup. Everything else is reported, not modified.
 
 0.5.0 upgrades the Quick menu: saved prompts support `title | text` editing (legacy prompts migrate automatically, list shows title and preview); starring a turn also saves that turn's answer text into "Favorites across sessions", visible from any session and one click inserts it into the composer; and custom quick actions (`name = text to send`, one per line) appear in the root menu and send on click.
 
@@ -28,10 +28,10 @@ If both do end up installed, NG+ backs off on its own: it reads the same profile
 
 Settings → Plugins → NG+ has an Archive panel:
 
-- **Back up now**: copies sessions (`$DSH_HOME/sessions/**`), settings (legacy `settings.yaml` / `settings.json`, plus the live profile config `profiles/<name>/cordis.patch.yml` and `profiles/<name>/package.json`) and skills (`$DSH_HOME/skills/**`) into `~/.dsh/storages/dsh-ngplus/archives/<id>/` with a SHA-256 for every file. `session.lock`, symlinks, credential files (`.credentials*`), `node_modules` and config backup copies are skipped.
-- **Verify**: re-hashes every file and reports "N missing / M mismatched".
+- **Back up now**: copies sessions (`$DSH_HOME/sessions/**`), settings (legacy `settings.yaml` / `settings.json`, plus the live profile config `profiles/<name>/cordis.patch.yml` and `profiles/<name>/package.json`) and skills (`$DSH_HOME/skills/**`) into `~/.dsh/storages/dsh-ngplus/archives/<id>/` with a SHA-256 for every file. `session.lock`, symlinks, credential files (`.credentials*`), `node_modules` and config backup copies are skipped (filename filtering does not guarantee removal of secrets embedded in arbitrary text).
+- **Verify**: checks every file size and hash and reports "N missing / M mismatched". Invalid manifests are flagged, block restore/drill, and are excluded from automatic retention.
 - **Drill**: extracts the whole archive into a temp directory, re-checks every file, then cleans up — proof that it can actually be restored.
-- **Sessions**: lists the sessions inside the archive; "Restore" puts one session back under `$DSH_HOME/sessions/`. Refuses if the target already exists; archive files are hash-checked before writing.
+- **Sessions**: lists the sessions inside the archive; "Restore" puts one session back under `$DSH_HOME/sessions/`. Refuses if the target already exists; archive files are size- and hash-checked before staged restoration.
 - **Delete**: removes the whole archive after a second confirmation.
 - **Module switch**: turn it off and no new archives are written (`archiveCreate` / `archiveDrill` / `archiveRestoreSession` refuse); existing archives stay viewable, verifiable and deletable. The switch and limits live in `config.json` (`archive`, `maxArchives` default 20, `maxCheckpointSessions` default 200, `maxCheckpointBytes` default 512 MiB).
 

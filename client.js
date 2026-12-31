@@ -20,6 +20,32 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const { useState, useEffect, useRef, useCallback, Component } = React;
     const h = React.createElement;
+    // Host header/content have independent stacking contexts. A real body portal,
+    // like the host's own menus, prevents a fixed child being painted below tabs.
+    let ReactDOM = null;
+    try { ReactDOM = require("react-dom"); } catch { /* old/minimal host */ }
+    function inOverlay(node) {
+      if (typeof ReactDOM?.createPortal === "function" && typeof document !== "undefined" && document.body) {
+        return ReactDOM.createPortal(node, document.body);
+      }
+      return node;
+    }
+    function overlayPosition(anchor, panel, align = "left") {
+      const r = anchor.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const w = Math.min(panel.offsetWidth || 340, vw - 16);
+      const h = Math.min(panel.offsetHeight || 40, vh - 16);
+      const desiredLeft = align === "right" ? r.right - w : r.left;
+      const below = r.bottom + 6, above = r.top - h - 6;
+      const desiredTop = below + h <= vh - 8 ? below : (above >= 8 ? above : below);
+      return {left:Math.round(Math.max(8, Math.min(desiredLeft, vw - w - 8))), top:Math.round(Math.max(8, Math.min(desiredTop, vh - h - 8)))};
+    }
+    function observeOverlay(panel, place) {
+      if (typeof ResizeObserver !== "function" || !panel) return () => {};
+      const observer = new ResizeObserver(place);
+      observer.observe(panel);
+      return () => observer.disconnect();
+    }
 
     const NS = "dsh-ngplus";
 
@@ -167,6 +193,7 @@ window.__ModuleLoader__.load({
       arcVerifyBad: "校验失败：缺失 {missing} 个，内容不一致 {mismatched} 个",
       arcBadgeOk: "校验通过",
       arcBadgeBad: "未通过",
+      arcManifestBad: "清单损坏 · 已禁止找回",
       arcDrillOk: "演练通过：{sessions} 个会话、{files} 个文件解到临时目录逐份校验后已清理",
       arcDrillBad: "演练失败：{count} 个文件没通过校验",
       arcRestore: "找回",
@@ -390,6 +417,7 @@ window.__ModuleLoader__.load({
       arcVerifyBad: "Verification failed: {missing} missing, {mismatched} mismatched",
       arcBadgeOk: "Verified",
       arcBadgeBad: "Failed",
+      arcManifestBad: "Manifest damaged · restore blocked",
       arcDrillOk: "Drill passed: {sessions} sessions / {files} files extracted to a temp dir, re-checked and cleaned up",
       arcDrillBad: "Drill failed: {count} files did not verify",
       arcRestore: "Restore",
@@ -1005,7 +1033,7 @@ window.__ModuleLoader__.load({
       const [editing, setEditing] = useState(false);
       const [editText, setEditText] = useState("");
       const [editRollback, setEditRollback] = useState(true);
-      const [restoreFiles, setRestoreFiles] = useState(true);
+      const [restoreFiles, setRestoreFiles] = useState(false);
       const [showDiff, setShowDiff] = useState(false);
       const [openPath, setOpenPath] = useState(null);
       const [busy, setBusy] = useState(false);
@@ -1043,23 +1071,20 @@ window.__ModuleLoader__.load({
           safeDom(() => {
             const a = anchorRef.current, p = floatRef.current;
             if (!a || !p) return;
-            const r = a.getBoundingClientRect();
-            const vw = window.innerWidth, vh = window.innerHeight;
-            const w = p.offsetWidth || 320, h = p.offsetHeight || 40;
-            const left = Math.round(Math.max(8, Math.min(r.right - w, vw - w - 8)));
-            let top = Math.round(r.bottom + 6);
-            if (top + h > vh - 8) top = Math.round(Math.max(8, r.top - h - 6));
+            const {left, top} = overlayPosition(a, p, "right");
             setFloatPos((old) => (old !== null && old.left === left && old.top === top ? old : { left, top }));
           });
         };
         place();
+        const disconnect = observeOverlay(floatRef.current, place);
         window.addEventListener("resize", place);
         window.addEventListener("scroll", place, true);
         return () => {
+          disconnect();
           window.removeEventListener("resize", place);
           window.removeEventListener("scroll", place, true);
         };
-      }, [hasPopover, editing, confirming, busy, note, preview]);
+      }, [hasPopover, editing, confirming, busy, note, preview, showDiff, openPath]);
 
       if (rewindBlocked || info === null) return null;
       const canEdit = info.isLastQuestion === true;
@@ -1128,9 +1153,10 @@ window.__ModuleLoader__.load({
 
       const onRollback = () => {
         if (busy) return;
-        if (!confirming) { setConfirming(true); void previewRestore(); return; }
+        if (!confirming) { setRestoreFiles(false); setConfirming(true); void previewRestore(); return; }
+        // The icon toggles the preview; only the explicit confirm button acts.
         setConfirming(false);
-        void doRollback(restoreFiles, undefined);
+        setPreview(null);
       };
       const onEdit = () => {
         if (busy || !canEdit) return;
@@ -1259,7 +1285,7 @@ window.__ModuleLoader__.load({
           h("button", { type: "button", className: "ngp-btn", title: t("copyMarkdown"), "aria-label": t("copyMarkdown"), onClick: () => void onCopy() }, h(CopyIcon)),
           h("button", { type: "button", className: starred ? "ngp-btn ngp-btn--star-on" : "ngp-btn", title: starred ? t("starRemove") : t("star"), "aria-label": starred ? t("starRemove") : t("star"), onClick: onStar }, h(StarIcon, { filled: starred }))
         ),
-        hasPopover ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-float", style: floatStyle },
+        hasPopover ? inOverlay(h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-root ngp-float", style: floatStyle },
         editing ? h("div", { className: "ngp-pop ngp-edit", style: { width: 380, maxWidth: "70vw" } },
           h("textarea", {
             value: editText, onChange: (e) => setEditText(e.target.value), rows: 3, autoFocus: true, placeholder: t("editPlaceholder"),
@@ -1274,6 +1300,7 @@ window.__ModuleLoader__.load({
             h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy || editText.trim() === "", onClick: () => void confirmEdit() }, t("editConfirm")))
         ) : null,
         confirming ? h("div", { className: "ngp-pop ngp-confirm", style: { maxWidth: "70vw" } },
+          h("div", {className:"ngp-arc-label"}, t("rollbackConfirm")),
           h("label", { className: "ngp-check" },
             h("input", { type: "checkbox", checked: restoreFiles, onChange: (e) => setRestoreFiles(e.target.checked) }),
             t("restoreFiles")),
@@ -1305,11 +1332,11 @@ window.__ModuleLoader__.load({
             : null,
           h("div", { className: "ngp-foot" },
             h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setConfirming(false); setPreview(null); } }, t("cancel")),
-            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", onClick: () => { setConfirming(false); void doRollback(restoreFiles, canEdit ? info.userText : undefined); } }, t("confirm")))
+            h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--danger", disabled: restoreFiles && (preview === null || preview.ok !== true), onClick: () => { if (restoreFiles && (preview === null || preview.ok !== true)) return; setConfirming(false); void doRollback(restoreFiles, canEdit ? info.userText : undefined); } }, t("confirm")))
         ) : null,
         busy ? h("div", { className: "ngp-pop ngp-note" }, t("rollbackBusy")) : null,
         note !== null ? h("div", { className: note.tone === "error" ? "ngp-pop ngp-note ngp-note--error" : "ngp-pop ngp-note ngp-note--info" }, note.text) : null
-        ) : null
+        )) : null
       );
     }
 
@@ -1781,13 +1808,15 @@ window.__ModuleLoader__.load({
       const header = h("div", { className: "ngp-arc-header" },
         h("div", { className: "ngp-arc-title" }, h("span", { className: "ngp-row__icon" }, h(ArchiveIcon)), T("arcTitle")),
         h("div", { className: "ngp-arc-muted" }, T("arcHint")),
-        status === null ? null : h("div", { className: "ngp-arc-muted" },
-          T("arcDir") + "：" + String(status.dir ?? "") + " · " + T("arcStats", {
+        status === null ? null : h("div", { className: "ngp-arc-stats" },
+          h("div", { className: "ngp-arc-stat-main" }, T("arcStats", {
             archives: status.archives ?? 0,
             size: fmtBytes(status.archiveBytes),
             sessions: status.checkpointSessions ?? 0,
             cpSize: fmtBytes(status.checkpointBytes)
-          })));
+          })),
+          h("details", { className: "ngp-arc-path" }, h("summary", null, T("arcDir")),
+            h("code", {title:String(status.dir ?? "")}, String(status.dir ?? "")))));
 
       const coinstall = status?.coinstalled?.rewind === true
         ? h("div", { className: "ngp-warn" }, h("span", { className: "ngp-warn__icon" }, h(WarnIcon)), T("arcCoinstall"))
@@ -1848,7 +1877,7 @@ window.__ModuleLoader__.load({
         return h("div", { key: a.id, className: "ngp-arc" },
           h("div", { className: "ngp-arc-row" },
             h("span", { className: "ngp-arc-label" }, a.label || a.id),
-            badgeFor(a.id),
+            a.manifestDamaged ? h("span", { className: "ngp-badge ngp-badge--bad", role:"status" }, T("arcManifestBad")) : badgeFor(a.id),
             h("span", { className: "ngp-arc-muted" }, fmtTime(a.createdAt)),
             h("span", { className: "ngp-arc-muted" }, `${a.sessions} 会话 · ${a.files} 文件 · ${fmtBytes(a.bytes)}`)),
           h("div", { className: "ngp-arc-row ngp-arc-row--actions" },
@@ -1861,6 +1890,7 @@ window.__ModuleLoader__.load({
 
       const detailBox = detail === null ? null : h("div", { className: "ngp-arc ngp-arc--detail" },
         h("div", { className: "ngp-arc-label" }, `${T("arcDetailTitle")} · ${detail.label || detail.id}`),
+        detail.manifestDamaged ? h("div", { className:"ngp-note ngp-note--error", role:"status" }, T("arcManifestBad")) : null,
         h("div", { className: "ngp-arc-muted" }, Array.isArray(detail.settings) && detail.settings.length > 0
           ? T("arcDetailSettings", { list: detail.settings.join("、") })
           : T("arcDetailSettingsNone")),
@@ -1872,9 +1902,10 @@ window.__ModuleLoader__.load({
               const key = `${detail.id}/${s.workspace}/${s.sessionId}`;
               const confirming = confirmRestore === key;
               return h("div", { key, className: "ngp-arc-row" },
-                h("span", { className: "ngp-arc-id" }, s.sessionId),
-                h("span", { className: "ngp-arc-muted" }, `${s.workspace} · ${fmtBytes(s.bytes)} · ${fmtTime(s.mtimeMs)}`),
-                h("button", { type: "button", className: confirming ? "ngp-tbtn ngp-tbtn--primary" : "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled, onClick: () => void onRestore(detail.id, s.workspace, s.sessionId) }, confirming ? T("arcConfirmRestore") : T("arcRestore")),
+                h("span", { className: "ngp-arc-id", title:s.sessionId }, s.sessionId),
+                h("span", { className: "ngp-arc-muted" }, `${fmtBytes(s.bytes)} · ${fmtTime(s.mtimeMs)}`),
+                h("details", {className:"ngp-arc-path"}, h("summary", null, T("arcDir")), h("code", {title:s.workspace},s.workspace)),
+                h("button", { type: "button", className: confirming ? "ngp-tbtn ngp-tbtn--primary" : "ngp-tbtn ngp-tbtn--outline", disabled: busy !== "" || !enabled || detail.manifestDamaged === true, onClick: () => void onRestore(detail.id, s.workspace, s.sessionId) }, confirming ? T("arcConfirmRestore") : T("arcRestore")),
                 confirming ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setConfirmRestore(null) }, T("arcCancel")) : null);
             }));
 
@@ -2120,23 +2151,20 @@ window.__ModuleLoader__.load({
           safeDom(() => {
             const a = anchorRef.current, p = floatRef.current;
             if (!a || !p) return;
-            const r = a.getBoundingClientRect();
-            const vw = window.innerWidth, vh = window.innerHeight;
-            const w = p.offsetWidth || 340, h = p.offsetHeight || 200;
-            const left = Math.round(Math.max(8, Math.min(r.left, vw - w - 8)));
-            let top = Math.round(r.bottom + 6);
-            if (top + h > vh - 8) top = Math.round(Math.max(8, r.top - h - 6));
+            const {left, top} = overlayPosition(a, p, "left");
             setPos((old) => (old !== null && old.left === left && old.top === top ? old : { left, top }));
           });
         };
         place();
+        const disconnect = observeOverlay(floatRef.current, place);
         window.addEventListener("resize", place);
         window.addEventListener("scroll", place, true);
         return () => {
+          disconnect();
           window.removeEventListener("resize", place);
           window.removeEventListener("scroll", place, true);
         };
-      }, [open, view, tree, timeline, error, tlError, note, sid]);
+      }, [open, view, tree, timeline, error, tlError, note, sid, pickMode, pickIds, compare, cmpError, blind]);
 
       useEffect(() => {
         if (!open) return;
@@ -2217,7 +2245,10 @@ window.__ModuleLoader__.load({
         setNote("");
         setView("compare");
         setBlind(true);
-        void runCompare(pickIds[0], pickIds[1]);
+        // Randomize A/B; do not expose the selected identity in a hover title.
+        const ids = Math.random() < 0.5 ? pickIds : [...pickIds].reverse();
+        setPickIds(ids);
+        void runCompare(ids[0], ids[1]);
       };
 
       const adoptBranch = async (chosenId, otherId) => {
@@ -2225,15 +2256,18 @@ window.__ModuleLoader__.load({
         setAdopting(true);
         setNote("");
         try {
-          const opened = safeCompute({ ok: false, message: "" }, () => {
-            ctx.uiWorkspace.openSession(chosenId);
-            return { ok: true, message: "" };
-          });
-          if (!opened.ok) {
-            setNote(T("compareAdoptFailed", { message: opened.message }));
+          // Host atomically orders unarchive(selected) before archive(other).
+          // Do not archive the current session before the chosen one is active.
+          const adopted = await settle(callApi("governanceAdopt", { chosenSessionId: chosenId, otherSessionId: otherId }));
+          if (!adopted.ok || adopted.value?.adopted !== true) {
+            if (mountedRef.current) setNote(T("compareAdoptFailed", { message: adopted.error?.message ?? "" }));
             return;
           }
-          try { await archive(ctx, otherId); } catch {}
+          const opened = await settle(Promise.resolve().then(() => ctx.uiWorkspace.openSession(chosenId)));
+          if (!opened.ok) {
+            if (mountedRef.current) setNote(T("compareAdoptFailed", { message: opened.error?.message ?? "" }));
+            return;
+          }
           if (mountedRef.current) { setOpen(false); setBlind(true); }
         } finally {
           if (mountedRef.current) setAdopting(false);
@@ -2393,7 +2427,7 @@ window.__ModuleLoader__.load({
         };
         const column = (side, sess, turns) => h("div", { className: "ngp-cmp-col", "data-dsh-ngplus-compare-side": side },
           h("div", { className: "ngp-cmp-colhead" },
-            h("span", { className: "ngp-cmp-collabel", title: sess.sessionId }, labelFor(side, sess.sessionId))),
+            h("span", { className: "ngp-cmp-collabel", title: blind ? undefined : sess.sessionId }, labelFor(side, sess.sessionId))),
           !blind ? h("button", {
             type: "button",
             className: "ngp-tbtn ngp-tbtn--outline ngp-cmp-adopt",
@@ -2442,7 +2476,7 @@ window.__ModuleLoader__.load({
           "data-dsh-ngplus-lineage-trigger": "1",
           onClick: toggle
         }, h(LineageIcon)),
-        open ? h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-float", style: { position: "fixed", zIndex: 1000, left: pos !== null ? pos.left : -9999, top: pos !== null ? pos.top : -9999 } },
+        open ? inOverlay(h("div", { ref: floatRef, "data-dsh-ngplus-float": "1", className: "ngp-root ngp-float", style: { position: "fixed", zIndex: 1000, left: pos !== null ? pos.left : -9999, top: pos !== null ? pos.top : -9999 } },
           h("div", { className: view === "compare" ? "ngp-pop ngp-lineage ngp-lineage--wide" : "ngp-pop ngp-lineage", "data-dsh-ngplus-lineage-panel": "1", "data-dsh-ngplus-lineage-view": view },
             h("div", { className: "ngp-lin-head" },
               h("span", { className: "ngp-lin-title" }, h(LineageIcon), T(view === "compare" ? "compareTab" : (view === "timeline" ? "timelineTab" : "lineageTitle"))),
@@ -2458,7 +2492,7 @@ window.__ModuleLoader__.load({
             view === "lineage" && pickMode ? h("div", { className: "ngp-lin-foot ngp-cmp-foot" },
               h("span", { className: "ngp-arc-muted" }, T("comparePickHint")),
               h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: pickIds.length !== 2, "data-dsh-ngplus-compare-start": "1", onClick: startCompare }, T("compareStart", { n: pickIds.length }))) : null,
-            view === "lineage" && !pickMode && nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null))
+            view === "lineage" && !pickMode && nodes.length > 1 ? h("div", { className: "ngp-lin-foot" }, T("lineageHint")) : null)))
         : null);
     }
 
@@ -2518,7 +2552,8 @@ window.__ModuleLoader__.load({
             ".ngp-btn--star-on,.ngp-btn--star-on:hover{color:var(--ngp-accent)}",
 
             /* 悬浮面板 */
-            ".ngp-float{display:flex;flex-direction:column;align-items:flex-end;gap:var(--ngp-gap-2)}",
+            ".ngp-float{display:flex;flex-direction:column;align-items:flex-end;gap:var(--ngp-gap-2);max-width:calc(100vw - 16px);max-height:calc(100vh - 16px)}",
+            ".ngp-float>.ngp-pop{box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto}",
             ".ngp-pop{background:var(--ngp-surface-1);color:var(--ngp-txt-1);border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-lg);box-shadow:var(--ngp-shadow);padding:var(--ngp-gap-3) var(--ngp-gap-4);display:flex;flex-direction:column;gap:var(--ngp-gap-2)}",
             ".ngp-gov{display:flex;flex-direction:column;gap:var(--ngp-gap-2);margin-top:14px;padding-top:12px;border-top:1px solid var(--ngp-border);min-width:0}",
             ".ngp-gov-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
@@ -2579,6 +2614,7 @@ window.__ModuleLoader__.load({
 
             /* 底部按钮组 */
             ".ngp-foot{display:flex;justify-content:flex-end;gap:var(--ngp-gap-2)}",
+            ".ngp-float .ngp-foot{position:sticky;bottom:0;background:var(--ngp-surface-1);padding:4px 0;z-index:1}",
             ".ngp-foot--spaced{margin-top:var(--ngp-gap-2);border-top:1px solid var(--ngp-border);padding-top:var(--ngp-gap-2)}",
 
             /* 快捷菜单 */
@@ -2616,7 +2652,12 @@ window.__ModuleLoader__.load({
             ".ngp-arc-row--actions{gap:var(--ngp-gap-2)}",
             ".ngp-arc-label{font-weight:600;font-size:var(--ngp-fs-sm)}",
             ".ngp-arc-label--sub{margin-top:2px}",
-            ".ngp-arc-id{font-size:var(--ngp-fs-xs);font-family:ui-monospace,Menlo,monospace}",
+            ".ngp-arc-id{font-size:var(--ngp-fs-xs);font-family:ui-monospace,Menlo,monospace;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+            ".ngp-arc-stats{padding:10px 12px;border-radius:var(--ngp-radius-md);background:var(--ngp-surface-2);border:1px solid var(--ngp-border);display:flex;flex-direction:column;gap:4px}",
+            ".ngp-arc-stat-main{font-weight:600;color:var(--ngp-txt-1)}",
+            ".ngp-arc-path{max-width:100%;font-size:var(--ngp-fs-xs);color:var(--ngp-txt-2)}",
+            ".ngp-arc-path summary{cursor:pointer;line-height:1.6}",
+            ".ngp-arc-path code{display:block;overflow-wrap:anywhere;white-space:normal;padding:4px 0}",
             ".ngp-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:1px 8px;border-radius:999px}",
             ".ngp-badge--ok{color:var(--ngp-success);background:var(--ngp-success-soft)}",
             ".ngp-badge--bad{color:var(--ngp-danger);background:var(--ngp-danger-soft)}",
@@ -2628,7 +2669,7 @@ window.__ModuleLoader__.load({
             ".ngp-hbtn:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}",
             ".ngp-hbtn:focus-visible{outline:none;border-color:var(--ngp-accent);box-shadow:0 0 0 2px var(--ngp-accent-soft)}",
             ".ngp-hbtn--on{background:var(--ngp-accent-soft);color:var(--ngp-accent)}",
-            ".ngp-lineage{width:340px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;align-items:stretch;gap:var(--ngp-gap-2)}",
+            ".ngp-lineage{width:500px;max-width:calc(100vw - 16px);max-height:60vh;overflow:auto;align-items:stretch;gap:var(--ngp-gap-2)}",
             ".ngp-tl-list{display:flex;flex-direction:column;gap:6px;min-width:0}",
             ".ngp-tl-row{display:flex;flex-direction:column;gap:2px;padding:7px 9px;border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-sm);min-width:0}",
             ".ngp-tl-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
@@ -2661,7 +2702,7 @@ window.__ModuleLoader__.load({
             ".ngp-fav__main{flex:1;min-width:0;text-align:left}",
             ".ngp-fav__label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
             ".ngp-fav__remove{flex:none;padding:4px 7px;line-height:1}",
-            ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px}",
+            ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid var(--ngp-border)}",
             ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
             ".ngp-lin-list{display:flex;flex-direction:column;gap:2px}",
             ".ngp-lin-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;border:1px solid transparent;background:transparent;color:inherit;cursor:pointer;border-radius:var(--ngp-radius-sm);font:inherit;transition:background var(--ngp-t-fast) ease}",

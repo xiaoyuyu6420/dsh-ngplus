@@ -6,7 +6,7 @@
 // fence is gone. Session event reads prefer the async `readEvents()`.
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { buildZip, readZip, isSafeZipEntryName, ZipError } from "./lib/zip.js";
 import { isProbablyBinary, diffLines } from "./lib/diff.js";
 import { normalizeRelPath, isSafeRelPath, normalizeFileMap, relPathParts } from "./lib/paths.js";
+import { safeArchivePath, excludedArchiveName, inspectArchiveEntries, checkedPath, ensureArchiveDirectory, readArchiveFile, copyArchiveFile, hashArchiveFile } from "./lib/archive-safety.js";
 
 const name = "dsh-ngplus";
 const inject = ["webServer", "sessions"];
@@ -281,25 +282,32 @@ class CheckpointStore {
    * 只删 mtime 早于 minAgeMs 的文件，避免误删正在写入的 blob；只认 64 位 hex 文件名。
    */
   async collectGarbage({ minAgeMs = 3600_000, now = Date.now() } = {}) {
-    await this.loadBaseline();
-    await this.loadTurns();
+    // Destructive GC must not rely on loadBaseline/loadTurns, which deliberately
+    // tolerate corrupt snapshots for UI. Unknown references mean keep all blobs.
     const referenced = new Set();
-    const snapshots = [this.baseline, ...this.turns.values()];
-    for (const cp of snapshots) {
-      if (cp === null || typeof cp !== "object" || cp.files === null || typeof cp.files !== "object") continue;
-      for (const file of Object.values(cp.files)) {
-        if (typeof file?.sha === "string") referenced.add(file.sha);
+    let snapshotNames;
+    try { snapshotNames=(await readdir(this.dir)).filter(n=>n==="baseline.json"||/^turn-\d+\.json$/.test(n)); }
+    catch { return { removed:0, kept:0, incomplete:true }; }
+    if (snapshotNames.length === 0) return { removed:0, kept:0, incomplete:true };
+    try {
+      for (const name of snapshotNames) {
+        const cp=JSON.parse((await readArchiveFile(dshHome(),join(this.dir,name))).toString("utf8"));
+        if (!cp || typeof cp.files !== "object" || cp.files === null || Array.isArray(cp.files)) throw new Error("invalid snapshot");
+        for(const file of Object.values(cp.files)) {
+          if (!file || typeof file !== "object" || (file.sha !== undefined && file.sha !== null && (typeof file.sha !== "string" || !/^[a-f0-9]{64}$/.test(file.sha)))) throw new Error("invalid reference");
+          if (typeof file.sha === "string") referenced.add(file.sha);
+        }
       }
-    }
+    } catch { return { removed:0, kept:referenced.size, incomplete:true }; }
     let names;
-    try { names = await readdir(this.blobsDir()); } catch { return { removed: 0, kept: referenced.size }; }
+    try { names = await readdir((await checkedPath(dshHome(),this.blobsDir(),"directory")).path); } catch { return { removed: 0, kept: referenced.size }; }
     let removed = 0;
     for (const name of names) {
       if (!/^[0-9a-f]{64}$/.test(name) || referenced.has(name)) continue;
       const abs = join(this.blobsDir(), name);
       try {
-        const info = await stat(abs);
-        if (!info.isFile() || now - info.mtimeMs < minAgeMs) continue;
+        const { info } = await checkedPath(dshHome(),abs);
+        if (now - info.mtimeMs < minAgeMs) continue;
         await rm(abs, { force: true });
         removed += 1;
       } catch {}
@@ -574,10 +582,7 @@ function archiveIdIsValid(id) {
 }
 
 /** Portable relative path only (no absolute paths, no traversal, no backslashes). */
-function isSafeArchiveEntryPath(rel) {
-  if (typeof rel !== "string" || rel === "" || rel.startsWith("/") || rel.includes("\\") || rel.includes("\0")) return false;
-  return rel.split("/").every((part) => part !== "" && part !== "." && part !== ".." && !/^[A-Za-z]:/.test(part));
-}
+function isSafeArchiveEntryPath(rel) { return safeArchivePath(rel); }
 
 function makeArchiveId(now = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -586,23 +591,28 @@ function makeArchiveId(now = new Date()) {
 }
 
 /** List regular files under `rootAbs` as archive-relative `prefix/...` entries. Symlinks and session.lock are skipped. */
-async function collectArchiveSources(rootAbs, prefix) {
+async function collectArchiveSources(home, rootAbs, prefix) {
   const out = [];
-  const walk = async (dir, relDir) => {
-    let entries;
-    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+  const walk = async (dir, relDir, initial = false) => {
+    let checked;
+    try { checked = await checkedPath(home, dir, "directory"); }
+    catch (error) {
+      // A missing category is normal. A linked category is not an empty backup.
+      if (initial && error?.code === "ENOENT") return;
+      throw error;
+    }
+    const entries = await readdir(checked.path, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || excludedArchiveName(entry.name)) continue;
       const abs = join(dir, entry.name);
       const rel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
       if (entry.isDirectory()) { await walk(abs, rel); continue; }
-      if (!entry.isFile() || entry.name === "session.lock") continue;
-      let info;
-      try { info = await stat(abs); } catch { continue; }
+      if (!entry.isFile()) continue;
+      const { info } = await checkedPath(home, abs);
       out.push({ path: `${prefix}/${rel}`, abs, size: info.size, mtimeMs: info.mtimeMs });
     }
   };
-  await walk(rootAbs, "");
+  await walk(rootAbs, "", true);
   return out;
 }
 
@@ -619,21 +629,20 @@ async function collectProfileSettings(home) {
   const out = [];
   const profilesRoot = join(home, "profiles");
   let profiles;
-  try { profiles = await readdir(profilesRoot, { withFileTypes: true }); } catch { return out; }
+  try { profiles = await readdir((await checkedPath(home, profilesRoot, "directory")).path, { withFileTypes: true }); } catch (error) { if (error?.code === "ENOENT") return out; throw error; }
   for (const profile of profiles) {
     if (!profile.isDirectory() || profile.isSymbolicLink()) continue;
     if (!isSafeStorageSegment(profile.name) || PROFILE_SKIP_DIRS.has(profile.name)) continue;
     const profileDir = join(profilesRoot, profile.name);
     let files;
-    try { files = await readdir(profileDir, { withFileTypes: true }); } catch { continue; }
+    files = await readdir((await checkedPath(home, profileDir, "directory")).path, { withFileTypes: true });
     for (const file of files) {
       if (!file.isFile() || file.isSymbolicLink()) continue;
       if (!PROFILE_CONFIG_FILES.has(file.name)) continue;
       if (/credentials|secret|token/i.test(file.name)) continue;
       const abs = join(profileDir, file.name);
       let info;
-      try { info = await stat(abs); } catch { continue; }
-      if (!info.isFile()) continue;
+      info = (await checkedPath(home, abs)).info;
       out.push({
         path: `settings/profiles/${profile.name}/${file.name}`,
         abs,
@@ -678,23 +687,23 @@ function archiveSummary(manifest) {
     settings,
     skills,
     files: manifest.entries.length,
-    bytes
+    bytes,
+    manifestDamaged: (manifest.invalidEntries?.length ?? 0) > 0,
+    invalidEntries: manifest.invalidEntries?.length ?? 0
   };
 }
 
 async function readManifest(id) {
   if (!archiveIdIsValid(id)) throw new BadRequestError("无效的存档编号");
   let manifest;
-  try { manifest = JSON.parse(await readFile(join(archiveDirOf(id), "manifest.json"), "utf8")); } catch { throw new BadRequestError("找不到这条存档"); }
+  try { manifest = JSON.parse((await readArchiveFile(dshHome(), join(archiveDirOf(id), "manifest.json"))).toString("utf8")); } catch { throw new BadRequestError("找不到这条存档"); }
   if (manifest === null || typeof manifest !== "object" || manifest.schema !== ARCHIVE_SCHEMA || manifest.id !== id || !Array.isArray(manifest.entries)) {
     throw new BadRequestError("存档清单损坏或版本不认识");
   }
-  // 丢掉形态不合规的条目（非对象 / 缺字符串路径），下游遍历就不会再被畸形条目
-  // 打出 TypeError 500；条目路径是否安全仍由 isSafeArchiveEntryPath 在各处再校验。
-  // 空存档（home 里暂时没有会话/设置/技能）是合法情形，不在这里判损坏。
-  manifest.entries = manifest.entries.filter(
-    (e) => e !== null && typeof e === "object" && typeof e.path === "string"
-  );
+  // 保留损坏标记；不能把无法解析的记录扔掉后宣布整个存档校验成功。
+  const { valid, issues } = inspectArchiveEntries(manifest.entries);
+  manifest.entries = valid;
+  manifest.invalidEntries = issues;
   return manifest;
 }
 
@@ -715,6 +724,12 @@ async function listArchiveManifests() {
 
 // 0.3.1 O4：存档写操作串行化（同一进程内 create/delete 不交错），避免保留份数剪枝互相误删较新的存档。
 let archiveWriteChain = Promise.resolve();
+let branchAdoptChain = Promise.resolve();
+function runBranchAdopt(task) {
+  const next = branchAdoptChain.then(task, task);
+  branchAdoptChain = next.catch(() => void 0);
+  return next;
+}
 function runArchiveWrite(task) {
   const next = archiveWriteChain.then(task, task);
   archiveWriteChain = next.catch(() => void 0);
@@ -729,29 +744,30 @@ async function createArchive(label, maxArchives) {
 async function createArchiveInner(label, maxArchives) {
   const home = dshHome();
   const sources = [];
-  sources.push(...await collectArchiveSources(join(home, "sessions"), "sessions"));
+  sources.push(...await collectArchiveSources(home, join(home, "sessions"), "sessions"));
   for (const fileName of ["settings.yaml", "settings.json"]) {
     try {
       const abs = join(home, fileName);
-      const info = await stat(abs);
-      if (info.isFile()) sources.push({ path: `settings/${fileName}`, abs, size: info.size, mtimeMs: info.mtimeMs });
-    } catch {}
+      const { info } = await checkedPath(home, abs);
+      sources.push({ path: `settings/${fileName}`, abs, size: info.size, mtimeMs: info.mtimeMs });
+    } catch (error) { if (error?.code !== "ENOENT" && !/符号链接|类型不正确/.test(error?.message)) throw error; }
   }
   sources.push(...await collectProfileSettings(home));
-  sources.push(...await collectArchiveSources(join(home, "skills"), "skills"));
+  sources.push(...await collectArchiveSources(home, join(home, "skills"), "skills"));
 
-  await mkdir(archivesRoot(), { recursive: true });
+  await ensureArchiveDirectory(home, archivesRoot());
   let id = makeArchiveId();
   for (let attempt = 0; attempt < 20 && await pathExists(archiveDirOf(id)); attempt += 1) id = makeArchiveId();
   if (await pathExists(archiveDirOf(id))) throw new Error("无法分配存档编号");
   const filesDir = join(archiveDirOf(id), "files");
-  await mkdir(filesDir, { recursive: true });
+  await mkdir(archiveDirOf(id), { mode: 0o700 });
+  await mkdir(filesDir, { mode: 0o700 });
   const entries = [];
   try {
     for (const source of sources) {
       const dest = join(filesDir, ...source.path.split("/"));
       await mkdir(dirname(dest), { recursive: true });
-      await copyFile(source.abs, dest);
+      await copyArchiveFile(home, source.abs, dest);
       const info = await stat(dest);
       entries.push({ path: source.path, size: info.size, sha256: await hashFile(dest), mtimeMs: source.mtimeMs });
     }
@@ -764,7 +780,7 @@ async function createArchiveInner(label, maxArchives) {
     };
     await writeAtomic(join(archiveDirOf(id), "manifest.json"), JSON.stringify(manifest));
     const pruned = [];
-    const all = await listArchiveManifests();
+    const all = (await listArchiveManifests()).filter((item) => (item.invalidEntries?.length ?? 0) === 0);
     for (const old of all.slice(Math.max(1, maxArchives))) {
       try { await rm(archiveDirOf(old.id), { recursive: true, force: true }); pruned.push(old.id); } catch {}
     }
@@ -779,20 +795,17 @@ async function createArchiveInner(label, maxArchives) {
 async function verifyArchive(id) {
   const manifest = await readManifest(id);
   const missing = [];
-  const mismatched = [];
+  const mismatched = [...manifest.invalidEntries];
   let bytes = 0;
   for (const entry of manifest.entries) {
-    if (!isSafeArchiveEntryPath(entry.path)) { mismatched.push(entry.path); continue; }
     const abs = join(archiveDirOf(id), "files", ...entry.path.split("/"));
-    let info;
-    try { info = await stat(abs); } catch { missing.push(entry.path); continue; }
-    bytes += info.size;
-    if (info.size !== entry.size) { mismatched.push(entry.path); continue; }
-    let sha;
-    try { sha = await hashFile(abs); } catch { missing.push(entry.path); continue; }
-    if (sha !== entry.sha256) mismatched.push(entry.path);
+    let actual;
+    try { actual = await hashArchiveFile(dshHome(), abs); }
+    catch (error) { (error?.code === "ENOENT" ? missing : mismatched).push(entry.path); continue; }
+    bytes += actual.size;
+    if (actual.size !== entry.size || actual.sha256 !== entry.sha256) mismatched.push(entry.path);
   }
-  return { ok: missing.length === 0 && mismatched.length === 0, id, files: manifest.entries.length, bytes, missing, mismatched };
+  return { ok: missing.length === 0 && mismatched.length === 0, id, files: manifest.entries.length + manifest.invalidEntries.length, bytes, missing, mismatched };
 }
 
 async function detailArchive(id) {
@@ -809,15 +822,17 @@ async function detailArchive(id) {
 async function restoreArchiveSession(id, workspace, sessionId) {
   if (!isSafeStorageSegment(workspace) || !isSafeStorageSegment(sessionId)) throw new BadRequestError("无效的工作区或会话编号");
   const manifest = await readManifest(id);
+  if (manifest.invalidEntries.length > 0) throw new BadRequestError("存档清单损坏，无法保证会话完整；未执行找回");
   const prefix = `sessions/${workspace}/${sessionId}/`;
   const entries = manifest.entries.filter((e) => e.path.startsWith(prefix));
   if (entries.length === 0) throw new BadRequestError("存档里没有这条会话");
   const targetRoot = join(dshHome(), "sessions", workspace, sessionId);
-  if (await pathExists(targetRoot)) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
+  if (await lstat(targetRoot).then(() => true, (e) => { if (e?.code === "ENOENT") return false; throw e; })) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
   // 0.3.1 O6：先写同目录临时目录，全部文件校验写完后一次 rename 到目标；失败只清临时目录。
   const parentDir = dirname(targetRoot);
-  await mkdir(parentDir, { recursive: true });
+  await ensureArchiveDirectory(dshHome(), parentDir);
   const staging = join(parentDir, `.${sessionId}.ngplus-restore-${randomBytes(4).toString("hex")}`);
+  await mkdir(staging, {mode:0o700});
   let restored = 0;
   let bytes = 0;
   try {
@@ -825,16 +840,16 @@ async function restoreArchiveSession(id, workspace, sessionId) {
       const rest = entry.path.slice(prefix.length);
       if (rest === "" || !isSafeArchiveEntryPath(rest) || rest === "session.lock") continue;
       const src = join(archiveDirOf(id), "files", ...entry.path.split("/"));
-      const buffer = await readFile(src);
+      const buffer = await readArchiveFile(dshHome(), src);
       const sha = createHash("sha256").update(buffer).digest("hex");
-      if (sha !== entry.sha256) throw new BadRequestError(`归档文件校验失败，已中止：${entry.path}`);
+      if (buffer.length !== entry.size || sha !== entry.sha256) throw new BadRequestError(`归档文件校验失败，已中止：${entry.path}`);
       const dest = join(staging, ...rest.split("/"));
       await mkdir(dirname(dest), { recursive: true });
       await writeAtomic(dest, buffer);
       restored += 1;
       bytes += buffer.length;
     }
-    if (await pathExists(targetRoot)) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
+    if (await lstat(targetRoot).then(() => true, (e) => { if (e?.code === "ENOENT") return false; throw e; })) throw new BadRequestError("目标会话已存在，二周目不会覆盖已有会话");
     await rename(staging, targetRoot);
   } catch (error) {
     try { await rm(staging, { recursive: true, force: true }); } catch {}
@@ -847,7 +862,7 @@ async function restoreArchiveSession(id, workspace, sessionId) {
 async function drillArchive(id) {
   const manifest = await readManifest(id);
   const work = await mkdtemp(join(tmpdir(), "dsh-ngplus-drill-"));
-  const mismatched = [];
+  const mismatched = [...manifest.invalidEntries];
   let verified = 0;
   let bytes = 0;
   try {
@@ -857,7 +872,7 @@ async function drillArchive(id) {
       const dest = join(work, ...entry.path.split("/"));
       try {
         await mkdir(dirname(dest), { recursive: true });
-        await copyFile(src, dest);
+        await copyArchiveFile(dshHome(), src, dest);
       } catch { mismatched.push(entry.path); continue; }
       let info;
       try { info = await stat(dest); } catch { mismatched.push(entry.path); continue; }
@@ -870,7 +885,7 @@ async function drillArchive(id) {
   } finally {
     try { await rm(work, { recursive: true, force: true }); } catch {}
   }
-  return { ok: mismatched.length === 0, id, files: manifest.entries.length, verified, bytes, sessions: archiveSessionsOf(manifest).length, mismatched };
+  return { ok: mismatched.length === 0, id, files: manifest.entries.length + manifest.invalidEntries.length, verified, bytes, sessions: archiveSessionsOf(manifest).length, mismatched };
 }
 
 async function deleteArchive(id) {
@@ -911,8 +926,11 @@ async function collectStorageFiles() {
   const files = [];
   let total = 0;
   const addFile = async (abs, rel) => {
+    if (rel.startsWith("archives/") && rel.split("/").some(p => p.toLowerCase().startsWith(".credentials"))) {
+      throw new BadRequestError("旧存档包含凭据类文件，已阻止导出；请检查旧存档并重新创建备份");
+    }
     let info;
-    try { info = await stat(abs); } catch (error) {
+    try { info = (await checkedPath(dshHome(), abs)).info; } catch (error) {
       // 并发删除 / 改名：文件在扫描间隙消失，跳过而不是把导出打成 500。
       if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return;
       throw error;
@@ -927,11 +945,11 @@ async function collectStorageFiles() {
   };
   for (const name of EXPORT_ROOT_FILES) {
     const abs = join(root, name);
-    try { await addFile(abs, name); } catch (error) { if (error instanceof BadRequestError) throw error; }
+    await addFile(abs, name);
   }
   const walk = async (dir, relBase) => {
     let entries;
-    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = await readdir((await checkedPath(dshHome(), dir, "directory")).path, { withFileTypes: true }); } catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return; throw error; }
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
       const rel = `${relBase}/${entry.name}`;
@@ -942,7 +960,7 @@ async function collectStorageFiles() {
   };
   await walk(archivesRoot(), "archives");
   let top;
-  try { top = await readdir(root, { withFileTypes: true }); } catch { top = []; }
+  try { top = await readdir((await checkedPath(dshHome(), root, "directory")).path, { withFileTypes: true }); } catch (error) { if (error?.code === "ENOENT" || error?.code === "ENOTDIR") top = []; else throw error; }
   for (const entry of top) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     if (EXPORT_RESERVED.has(entry.name) || entry.name.startsWith(".") || !isSafeStorageSegment(entry.name)) continue;
@@ -957,7 +975,7 @@ async function buildExportZip() {
   const manifestEntries = [];
   for (const file of files) {
     let data;
-    try { data = await readFile(file.abs); } catch (error) {
+    try { data = await readArchiveFile(dshHome(), file.abs); } catch (error) {
       if (error?.code === "ENOENT" || error?.code === "ENOTDIR") continue; // 扫描间隙被删/改名，跳过
       throw error;
     }
@@ -2055,6 +2073,45 @@ function apply(ctx) {
       if (!registry.archivedSessionIds.includes(sessionId)) throw new BadRequestError("这条会话不在归档里");
       await registry.unarchiveSession(sessionId);
       return { sessionId, archived: false };
+    },
+    // Adopt a comparison branch without risking all-archived state. The chosen
+    // session must be durable and active before touching the other branch.
+    async governanceAdopt(payload) {
+      return runBranchAdopt(async () => {
+        const chosenId = requireString(payload, "chosenSessionId");
+        const otherId = requireString(payload, "otherSessionId");
+        if (!isSafeStorageSegment(chosenId) || !isSafeStorageSegment(otherId) || chosenId === otherId) throw new BadRequestError("请选择两条不同的会话");
+        const registry = ctx.get("workspaceRegistry");
+        if (!registry || !Array.isArray(registry.archivedSessionIds) || typeof registry.unarchiveSession !== "function" || typeof registry.archiveSession !== "function") {
+          throw new BadRequestError("当前宿主不支持安全采用主线，未改动归档状态");
+        }
+        const persistence = ctx.get("sessionPersistence");
+        async function known(id) {
+          if (ctx.sessions.get(id) != null) return true;
+          try { return (await persistence?.stat?.(id)) != null; } catch { return false; }
+        }
+        if (!(await known(chosenId)) || !(await known(otherId))) throw new BadRequestError("会话不存在，未改动归档状态");
+        // Only adopt from the same recorded branch family.
+        const data = await readLineage();
+        const related = new Set([chosenId]);
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const edge of data.edges) {
+            if (related.has(edge.parent) || related.has(edge.child)) {
+              for (const id of [edge.parent, edge.child]) if (!related.has(id)) { related.add(id); changed = true; }
+            }
+          }
+        }
+        if (!related.has(otherId)) throw new BadRequestError("两条会话不属于同一分叉图谱，未改动归档状态");
+        if (registry.archivedSessionIds.includes(chosenId)) await registry.unarchiveSession(chosenId);
+        if (registry.archivedSessionIds.includes(chosenId)) throw new BadRequestError("无法取消所选会话的归档，原分支保留");
+        // Never cancel running work just to adopt a branch. If archiving fails,
+        // leave the chosen branch active and let the user decide about the other.
+        if (!registry.archivedSessionIds.includes(otherId)) await registry.archiveSession(otherId, { stopActivity: false });
+        if (registry.archivedSessionIds.includes(chosenId) || !registry.archivedSessionIds.includes(otherId)) throw new BadRequestError("主线归档状态未确认，请刷新图谱");
+        return { chosenSessionId: chosenId, otherSessionId: otherId, adopted: true };
+      });
     },
     async governanceDelete(payload) {
       const sessionId = requireString(payload, "sessionId");

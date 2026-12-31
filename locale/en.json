@@ -82,6 +82,7 @@
   "arcVerifyOk": "Verified: all {files} files are present and match",
   "arcVerifyBad": "Verification failed: {missing} missing, {mismatched} mismatched",
   "arcBadgeOk": "Verified",
+  "arcManifestBad": "Manifest damaged · restore blocked",
   "arcBadgeBad": "Failed",
   "arcDrillOk": "Drill passed: {sessions} sessions / {files} files extracted to a temp dir, re-checked and cleaned up",
   "arcDrillBad": "Drill failed: {count} files did not verify",

@@ -1256,12 +1256,17 @@ defineCase("存档: 清单里的畸形条目（非对象 / 缺字符串路径）
   const detail = await mock.api("archiveDetail", { id });
   assert.equal(detail.status, 200, await dumpApi("detail", detail));
 
-  // 合法会话仍可找回；畸形条目被规范化剔除，不抛内部错误
+  // 保留可读元数据，但缺损清单不能被视作完整且不能执行正常找回。
+  assert.equal(list.json.value.archives[0].manifestDamaged, true);
+  assert.equal(detail.json.value.invalidEntries, 4);
+  const verify = await mock.api("archiveVerify", { id });
+  const drill = await mock.api("archiveDrill", { id });
+  assert.equal(verify.json.value.ok, false);
+  assert.equal(drill.json.value.ok, false);
   await rm(join(env.home, "sessions", "--ws-a--", "session-1"), { recursive: true, force: true });
   const restore = await mock.api("archiveRestoreSession", { id, workspace: "--ws-a--", sessionId: "session-1" });
-  assert.equal(restore.status, 200, await dumpApi("restore", restore));
-  assert.equal(restore.json.value.restored, 1, "合法条目应正常找回");
-  await assertFileEquals(join(env.home, "sessions", "--ws-a--", "session-1", "session.v4.jsonl.zstd"), "logdata-1");
+  assert.equal(restore.status, 400, await dumpApi("restore", restore));
+  assert.equal(existsSync(join(env.home, "sessions", "--ws-a--", "session-1")), false);
 });
 
 defineCase("存档: 备份 / 找回 / 校验后不留 .tmp 临时文件残留", async (env) => {
@@ -2617,4 +2622,126 @@ defineCase("0.4.0 分支对比: 逐轮提问/回答提取、共同前缀与分�
 });
 
 // ---------------------------------------------------------------------------
+// Dot: additional isolation-only negative controls. No production data or external calls.
+defineCase("Dot review: damaged manifest cannot be called verified or drill-ready", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock } = await env.start();
+  const made = await mock.api("archiveCreate", {});
+  assert.equal(made.status, 200);
+  const id = made.json.value.id;
+  const path = join(env.home, "storages", "dsh-ngplus", "archives", id, "manifest.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  manifest.entries[0] = null; // simulate a corrupted description of an actual archived file
+  await writeFile(path, JSON.stringify(manifest));
+  const verify = await mock.api("archiveVerify", { id });
+  const drill = await mock.api("archiveDrill", { id });
+  const falselyVerified = verify.status === 200 && verify.json.value.ok === true;
+  const falselyDrilled = drill.status === 200 && drill.json.value.ok === true;
+  assert.deepEqual({ falselyVerified, falselyDrilled }, { falselyVerified: false, falselyDrilled: false });
+});
+
+defineCase("Dot review: nested credential filenames excluded from archive", async (env) => {
+  await seedArchiveFixture(env);
+  const credential = join(env.home, "skills", "foo", ".credentials.test");
+  await writeFile(credential, "synthetic-never-a-real-token");
+  const { mock } = await env.start();
+  const made = await mock.api("archiveCreate", {});
+  assert.equal(made.status, 200);
+  const id = made.json.value.id;
+  const archive = join(env.home, "storages", "dsh-ngplus", "archives", id, "files", "skills", "foo", ".credentials.test");
+  assert.equal(existsSync(archive), false, "README promises .credentials* exclusion; synthetic credential was copied");
+});
+
+defineCase("Dot review: legacy settings symlink cannot copy content outside home", async (env) => {
+  await seedArchiveFixture(env);
+  const { symlink } = await import("node:fs/promises");
+  const outside = join(env.root, "outside-home-synthetic.txt");
+  await writeFile(outside, "synthetic-sentinel-outside-test-home");
+  await rm(join(env.home, "settings.yaml"));
+  await symlink(outside, join(env.home, "settings.yaml"));
+  const { mock } = await env.start();
+  const made = await mock.api("archiveCreate", {});
+  assert.equal(made.status, 200);
+  const id = made.json.value.id;
+  const archive = join(env.home, "storages", "dsh-ngplus", "archives", id, "files", "settings", "settings.yaml");
+  assert.equal(existsSync(archive), false, "synthetic symlink outside isolated DSH_HOME was followed");
+});
+
+
+
+defineCase("Dot review: adopting archived branch first activates it; archive failure leaves selected branch active", async (env) => {
+  const ids = ["parent", "child"];
+  const persistence = mkGovPersistence(ids.map(id => ({ header: { id, cwd: env.root } })));
+  const registry = mkGovRegistry(["parent"]);
+  const operations = [];
+  const unarchive = registry.unarchiveSession;
+  registry.unarchiveSession = async id => { operations.push(`unarchive:${id}`); await unarchive(id); };
+  registry.archiveSession = async (id, options) => {
+    operations.push(`archive:${id}`);
+    assert.equal(options.stopActivity, false);
+    assert.equal(registry.archivedSessionIds.includes("parent"), false);
+    registry.state.archivedSessionIds.push(id);
+  };
+  const { mock } = await env.start({ sessions: [], sessionPersistence: persistence, workspaceRegistry: registry });
+  assert.equal((await mock.api("lineageRecord", { parentSessionId: "parent", childSessionId: "child" })).status, 200);
+  const adopted = await mock.api("governanceAdopt", { chosenSessionId: "parent", otherSessionId: "child" });
+  assert.equal(adopted.status, 200, await dumpApi("adopt", adopted));
+  assert.deepEqual(registry.archivedSessionIds, ["child"]);
+  assert.deepEqual(operations, ["unarchive:parent", "archive:child"]);
+  // A refused/no-op unarchive must never archive the still-active alternative.
+  registry.unarchiveSession = async () => {};
+  const refused = await mock.api("governanceAdopt", {chosenSessionId:"child",otherSessionId:"parent"});
+  assert.notEqual(refused.status, 200);
+  assert.deepEqual(registry.archivedSessionIds, ["child"]);
+  registry.unarchiveSession = unarchive;
+  registry.archiveSession = async () => { throw new Error("active work"); };
+  const busy = await mock.api("governanceAdopt", {chosenSessionId:"child",otherSessionId:"parent"});
+  assert.notEqual(busy.status, 200);
+  assert.deepEqual(registry.archivedSessionIds, []);
+});
+
+
+defineCase("Dot review: archive symlink payload with correct bytes fails verification and rescue", async (env) => {
+  await seedArchiveFixture(env);
+  const { mock }=await env.start();
+  const made=await mock.api("archiveCreate",{}); assert.equal(made.status,200);
+  const id=made.json.value.id;
+  const root=join(env.home,"storages","dsh-ngplus","archives",id);
+  const target=join(root,"files","sessions","--ws-a--","session-1","session.v4.jsonl.zstd");
+  const outside=join(env.root,"outside-synthetic.log");
+  await writeFile(outside,"logdata-1"); await rm(target);
+  const {symlink}=await import("node:fs/promises"); await symlink(outside,target);
+  assert.equal((await mock.api("archiveVerify",{id})).json.value.ok,false);
+  assert.equal((await mock.api("archiveDrill",{id})).json.value.ok,false);
+  const result=await new Promise(resolvePromise=>execFile(process.execPath,[join(REPO,"scripts","rescue.mjs"),"verify",id,"--home",env.home],(err)=>resolvePromise(err?.code??0)));
+  assert.notEqual(result,0,"offline rescue must not report a valid linked file");
+  // Existing legacy archives with credential files are blocked rather than silently repacked.
+  await rm(target); await writeFile(target,"logdata-1");
+  await writeFile(join(root,"files","skills","foo",".credentials.legacy"),"synthetic-credential-not-real");
+  const transfer=await mock.transfer("GET","export"); assert.notEqual(transfer.status,200);
+});
+
+defineCase("Dot review: damaged checkpoint refuses destructive startup orphan cleanup", async (env) => {
+  const store=storeDir(env,"s-damaged");
+  await mkdir(join(store,"blobs"),{recursive:true});
+  const hash=createHash("sha256").update("possibly referenced").digest("hex");
+  const blob=join(store,"blobs",hash);
+  await writeFile(blob,"possibly referenced"); const old=new Date(Date.now()-4*3600_000); await utimes(blob,old,old);
+  await writeFile(join(store,"baseline.json"),"{malformed");
+  await env.start(); await sleep(150);
+  assert.equal(existsSync(blob),true,"unknown references must never be pruned");
+});
+
+defineCase("Dot review: damaged archive is kept during retention", async (env) => {
+  await seedArchiveFixture(env); await env.writeConfig({maxArchives:1});
+  const {mock}=await env.start(); const first=await mock.api("archiveCreate",{}); assert.equal(first.status,200);
+  const id=first.json.value.id;
+  const root=join(env.home,"storages","dsh-ngplus","archives",id);
+  const p=join(root,"manifest.json"); const m=JSON.parse(await readFile(p,"utf8")); m.entries.push(null); await writeFile(p,JSON.stringify(m));
+  const second=await mock.api("archiveCreate",{}); assert.equal(second.status,200);
+  const third=await mock.api("archiveCreate",{}); assert.equal(third.status,200);
+  assert.equal(existsSync(root),true,"damaged archive requires manual decision, not rotation");
+  assert.equal((await mock.api("archiveList",{})).json.value.archives.length,2);
+});
+
 process.exitCode = await main();

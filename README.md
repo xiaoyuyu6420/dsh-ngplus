@@ -4,7 +4,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 当前版本 0.6.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
 
-0.6.0 新增离线体检脚本 `scripts/doctor.mjs`：不开 DSH 就能检查检查点引用的 blob 是否齐全、内容 hash 是否对得上、存档文件是否被改、配置和图谱能否解析；`--fix` 只清临时文件和超过 1 小时的孤儿 blob，其余问题只报告不擅自修。
+0.6.0 新增离线体检脚本 `scripts/doctor.mjs`：不开 DSH 就能检查检查点引用的 blob 是否齐全、内容 hash 是否对得上、存档文件是否被改、配置和图谱能否解析；`--fix` 只清临时文件和引用完整时才清理超过 1 小时的孤儿 blob；检查点清单损坏时保留 blob，其余问题只报告不擅自修。
 
 0.5.0 升级快捷菜单：提示词片段库支持「标题 | 内容」编辑（旧片段自动迁移，列表显示标题与摘要）；点收藏（★）时把这一轮的回答文本一并存进「跨会话收藏」，在任意会话的快捷菜单里都能看到其他会话的收藏并一键填入输入框；新增「自定义快捷动作」，每行 `名称 = 要发送的内容`，在根菜单点一下直接发送。
 
@@ -40,10 +40,10 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 设置 → 插件 → 二周目，详情页里有一块「存档」面板：
 
-- **立即备份**：把会话（`$DSH_HOME/sessions/**`）、设置（legacy `settings.yaml` / `settings.json`，以及真机活动配置 `profiles/<名>/cordis.patch.yml`、`profiles/<名>/package.json`）、技能（`$DSH_HOME/skills/**`）复制进 `~/.dsh/storages/dsh-ngplus/archives/<编号>/`，每个文件记一份 SHA-256 清单。`session.lock`、符号链接、凭据类文件（`.credentials*`）、`node_modules` 与配置备份档不收录。
-- **校验**：逐文件重算哈希，报「缺失 N 个 / 内容不一致 M 个」。
+- **立即备份**：把会话（`$DSH_HOME/sessions/**`）、设置（legacy `settings.yaml` / `settings.json`，以及真机活动配置 `profiles/<名>/cordis.patch.yml`、`profiles/<名>/package.json`）、技能（`$DSH_HOME/skills/**`）复制进 `~/.dsh/storages/dsh-ngplus/archives/<编号>/`，每个文件记一份 SHA-256 清单。`session.lock`、符号链接、凭据类文件（`.credentials*`）、`node_modules` 与配置备份档不收录（凭据按文件名过滤，不代表任意文本中的密钥都会被识别）。
+- **校验**：逐文件复核大小和哈希，报「缺失 N 个 / 内容不一致 M 个」；清单损坏时标记异常，拒绝演练和找回，不参与自动轮换。
 - **演练**：把整份存档解到临时目录、逐份复核后清理，验证「真的能恢复」。
-- **会话**：列出这份存档里的会话，点「找回」把其中**一条**补回 `$DSH_HOME/sessions/`。目标已存在就拒绝，不覆盖；归档文件写入前先验哈希。
+- **会话**：列出这份存档里的会话，点「找回」把其中**一条**补回 `$DSH_HOME/sessions/`。目标已存在就拒绝，不覆盖；先验大小和哈希，再暂存并提交。
 - **删除**：二次确认后删除整份存档。
 - **模块开关**：关掉后不写新存档（`archiveCreate` / `archiveDrill` / `archiveRestoreSession` 都拒绝），已有的存档仍可查看、校验、删除。开关和上限写在 `config.json`（`archive`、`maxArchives` 默认 20、`maxCheckpointSessions` 默认 200、`maxCheckpointBytes` 默认 512 MiB）。
 

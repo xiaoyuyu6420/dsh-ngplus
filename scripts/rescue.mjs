@@ -9,10 +9,11 @@
 //   --out <目录>    把会话写到 <目录>/sessions/<工作区>/<会话 id>/（演练用，不碰真实数据）
 //   --force         目标目录已存在时先删除再写入（默认拒绝覆盖）
 // 退出码：0 成功；1 用法错误/条目不存在；2 校验失败或写入失败。
-import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, realpath, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const ARCHIVE_SCHEMA = 1;
 const ID_RE = /^[0-9]{8}-[0-9]{6}-[0-9a-f]{4,16}$/;
@@ -36,14 +37,54 @@ function safeSeg(seg) {
     && seg.toLowerCase() !== "session.lock";
 }
 
-async function sha256Of(path) {
-  return createHash("sha256").update(await readFile(path)).digest("hex");
+// Keep rescue copyable as a standalone file: same anchored, no-symlink read
+// semantics as the plugin, plus a manifest validation before any write.
+function contained(root, target) {
+  const r = relative(resolve(root), resolve(target));
+  return r !== "" && r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r);
+}
+async function safePath(root, target, directory = false) {
+  if (!contained(root, target)) throw new Error("路径越界");
+  const rootReal = await realpath(root);
+  const parts = relative(resolve(root), resolve(target)).split(sep);
+  let current = rootReal, info;
+  for (let i=0;i<parts.length;i++) {
+    current = resolve(current, parts[i]); info = await lstat(current);
+    if (info.isSymbolicLink() || (i < parts.length-1 || directory ? !info.isDirectory() : !info.isFile())) throw new Error("路径包含链接或不是普通文件/目录");
+  }
+  const actual=await realpath(current);
+  if (!contained(rootReal, actual) || relative(current, actual) !== "") throw new Error("路径越界或已变化");
+  return {path:current,info};
+}
+async function safeRead(root, target) {
+  const before=await safePath(root,target);
+  const handle=await open(before.path,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+  try {
+    const info=await handle.stat(), after=await safePath(root,target);
+    if(!info.isFile()||info.dev!==before.info.dev||info.ino!==before.info.ino||info.dev!==after.info.dev||info.ino!==after.info.ino) throw new Error("文件在读取前发生变化");
+    return await handle.readFile();
+  } finally { await handle.close(); }
+}
+function validEntry(e) {
+  return e && typeof e === "object" && !Array.isArray(e) && safeRel(e.path) && Number.isSafeInteger(e.size) && e.size>=0 && typeof e.sha256==="string" && /^[a-f0-9]{64}$/.test(e.sha256) && (e.mtimeMs===undefined||Number.isFinite(e.mtimeMs));
+}
+async function safeDirectory(root,target) {
+  if(!contained(root,target)) throw new Error("目标目录越界");
+  let current=resolve(root);
+  for(const part of relative(root,target).split(sep)) {
+    current=resolve(current,part);
+    try { await safePath(root,current,true); } catch(e) {
+      if(e.code!=="ENOENT") throw e;
+      try { await mkdir(current,{mode:0o700}); } catch(err){if(err.code!=="EEXIST") throw err;}
+      await safePath(root,current,true);
+    }
+  }
 }
 
 async function loadManifest(home, id) {
   if (!ID_RE.test(id)) throw new Error(`存档 id 不合法：${id}`);
   const dir = archiveDir(home, id);
-  const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
+  const manifest = JSON.parse((await safeRead(home, join(dir, "manifest.json"))).toString("utf8"));
   if (manifest === null || typeof manifest !== "object") throw new Error("manifest.json 不是对象");
   if (manifest.schema !== ARCHIVE_SCHEMA) throw new Error(`不支持的存档 schema：${manifest.schema}`);
   if (manifest.id !== id) throw new Error(`manifest.id（${manifest.id}）与目录不一致`);
@@ -72,20 +113,16 @@ async function cmdList(home) {
 
 async function verifyOne(home, id) {
   const { dir, manifest } = await loadManifest(home, id);
-  const problems = [];
-  for (const e of manifest.entries) {
-    if (!e || !safeRel(e.path)) { problems.push(`非法路径：${JSON.stringify(e?.path)}`); continue; }
-    const target = resolve(dir, "files", e.path);
-    const relToFiles = relative(resolve(dir, "files"), target);
-    if (relToFiles.startsWith("..") || isAbsolute(relToFiles)) { problems.push(`路径越界：${e.path}`); continue; }
-    let info;
-    try { info = await stat(target); } catch { problems.push(`缺少文件：${e.path}`); continue; }
-    if (!info.isFile()) { problems.push(`不是普通文件：${e.path}`); continue; }
-    if (Number.isFinite(e.size) && info.size !== e.size) { problems.push(`大小不符：${e.path}（清单 ${e.size}，实际 ${info.size}）`); continue; }
-    if (typeof e.sha256 === "string" && e.sha256 !== "") {
-      const actual = await sha256Of(target);
-      if (actual !== e.sha256) problems.push(`sha256 不符：${e.path}`);
-    }
+  const problems = [], seen = new Set();
+  for (const [i,e] of manifest.entries.entries()) {
+    const key=validEntry(e)?(process.platform==="win32"?e.path.toLowerCase():e.path):null;
+    if (key===null || seen.has(key)) { problems.push(`清单条目损坏或重复：manifest.entries[${i}]`); continue; }
+    seen.add(key);
+    let bytes;
+    try { bytes=await safeRead(home,resolve(dir,"files",e.path)); }
+    catch { problems.push(`无法安全读取：${e.path}`); continue; }
+    if(bytes.length!==e.size) { problems.push(`大小不符：${e.path}`); continue; }
+    if(createHash("sha256").update(bytes).digest("hex")!==e.sha256) problems.push(`sha256 不符：${e.path}`);
   }
   return { dir, manifest, problems };
 }
@@ -142,25 +179,40 @@ async function cmdRestore(home, id, argv) {
   const base = outFlag !== -1 && typeof argv[outFlag + 1] === "string" && argv[outFlag + 1] !== "" ? resolve(argv[outFlag + 1]) : home;
   const target = join(base, "sessions", ws, sid);
   const force = argv.includes("--force");
-  const existed = await stat(target).then(() => true, () => false);
-  if (existed && !force) {
-    console.error(`目标已存在，拒绝覆盖：${target}\n（演练请加 --out <空目录>；确认覆盖再加 --force）`);
+  await mkdir(base,{recursive:true}); // explicit root; descendants checked below
+  await safeDirectory(base,dirname(target));
+  let existing;
+  try { existing=await lstat(target); } catch(e){if(e.code!=="ENOENT") throw e;}
+  if (existing && (!force || !existing.isDirectory() || existing.isSymbolicLink())) {
+    console.error(`目标已存在，拒绝覆盖：${target}（演练请加 --out <空目录>）`);
     return 2;
   }
-  if (existed) await rm(target, { recursive: true, force: true });
-  let restored = 0;
-  for (const { entry, rel } of matched) {
-    if (!safeRel(rel)) continue;
-    if (rel === "session.lock" || rel.split("/").some((p) => p === "session.lock")) continue;
-    const source = resolve(dir, "files", entry.path);
-    const dest = resolve(target, rel);
-    if (relative(target, dest).startsWith("..")) continue;
-    await mkdir(dirname(dest), { recursive: true });
-    const tmp = `${dest}.ngp-rescue-${process.pid}.tmp`;
-    await copyFile(source, tmp);
-    await rename(tmp, dest);
-    restored += 1;
-  }
+  const staging=await mkdtemp(join(dirname(target),`.${sid}.ngplus-restore-`));
+  let restored=0, aside=null;
+  try {
+    for (const {entry,rel} of matched) {
+      if (!safeRel(rel) || rel.split("/").some(p=>p.toLowerCase()==="session.lock")) continue;
+      const buffer=await safeRead(home,resolve(dir,"files",entry.path));
+      if(buffer.length!==entry.size||createHash("sha256").update(buffer).digest("hex")!==entry.sha256) throw new Error("归档在救援过程中变化，已中止");
+      const dest=resolve(staging,rel);
+      if(!contained(staging,dest)) throw new Error("救援目标越界");
+      await mkdir(dirname(dest),{recursive:true}); await writeFile(dest,buffer,{flag:"wx",mode:0o600}); restored++;
+    }
+    if(!restored) throw new Error("无有效会话文件，未写入目标");
+    if(existing) {
+      const current=await lstat(target);
+      if(current.isSymbolicLink()||current.dev!==existing.dev||current.ino!==existing.ino) throw new Error("原目标已发生变化，拒绝覆盖");
+      aside=`${target}.ngp-rescue-old-${randomBytes(5).toString("hex")}`;
+      await rename(target,aside);
+    } else {
+      const present=await lstat(target).then(()=>true,e=>{if(e.code==="ENOENT") return false;throw e;});
+      if(present) throw new Error("目标已存在，拒绝覆盖");
+    }
+    try { await rename(staging,target); }
+    catch(e) { if(aside) { await rename(aside,target); aside=null; } throw e; }
+    if(aside) await rm(aside,{recursive:true,force:true});
+  } finally { await rm(staging,{recursive:true,force:true}); }
+
   console.log(`已找回：${ws}/${sid} → ${target}（${restored} 个文件）`);
   return 0;
 }
