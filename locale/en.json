@@ -37,6 +37,8 @@
   "continueFailed": "Sending “continue” failed",
   "history": "Input history",
   "historyEmpty": "No history",
+  "historyLoading": "Loading input history…",
+  "historyUnavailable": "History unavailable; please retry",
   "phrasePanel": "Saved prompts",
   "phraseEdit": "Edit",
   "phraseSave": "Save",

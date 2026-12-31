@@ -1211,13 +1211,27 @@ async function dirBytes(dir) {
  * Which profile (if any) has both dsh-rewind and dsh-ngplus installed. Same-profile
  * co-install would mount two identical rollback buttons; the newer plugin backs off.
  */
-async function coinstallInfo() {
+async function coinstallInfo(ctx) {
+  const profilesDir = join(dshHome(), "profiles");
+  // Newer hosts expose the running profile. Do not disable NG+ because a
+  // separate, inactive profile has Rewind installed.
+  const active = ctx.get("profileContext");
+  const activeDir = typeof active?.dir === "string" ? resolve(active.dir) : undefined;
+  const activeName = typeof active?.name === "string" ? active.name : undefined;
   let profiles;
-  try { profiles = await readdir(join(dshHome(), "profiles"), { withFileTypes: true }); } catch { return { rewind: false }; }
+  if (activeDir && activeName && isSafeStorageSegment(activeName)) {
+    profiles = [{ name: activeName, dir: activeDir }];
+  } else {
+    // Older hosts without profileContext: conservative installed-bundle check.
+    try {
+      profiles = (await readdir(profilesDir, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => ({ name: entry.name, dir: join(profilesDir, entry.name) }));
+    } catch { return { rewind: false }; }
+  }
   for (const profile of profiles) {
-    if (!profile.isDirectory()) continue;
     let pkg;
-    try { pkg = JSON.parse(await readFile(join(dshHome(), "profiles", profile.name, "package.json"), "utf8")); } catch { continue; }
+    try { pkg = JSON.parse(await readFile(join(profile.dir, "package.json"), "utf8")); } catch { continue; }
     const bundles = Array.isArray(pkg?.dsh?.profile?.bundles) ? pkg.dsh.profile.bundles : [];
     const deps = pkg?.dependencies !== null && typeof pkg?.dependencies === "object" ? pkg.dependencies : {};
     const has = (name) => bundles.includes(name) || Object.hasOwn(deps, name);
@@ -1436,7 +1450,7 @@ function apply(ctx) {
   void sweepStaleTmp(storageRoot()).then(() => sweepOrphanBlobs(storageRoot())).catch(() => undefined);
   const config = () => { configPromise ??= loadConfig(); return configPromise; };
   // 同装检测在 apply 时异步做完；在结果出来之前按「未同装」处理。
-  const coinstallReady = coinstallInfo().catch(() => ({ rewind: false }));
+  const coinstallReady = coinstallInfo(ctx).catch(() => ({ rewind: true, unknown: true }));
   const patchConfig = async (patch) => {
     let raw = {};
     try { raw = JSON.parse(await readFile(join(storageRoot(), "config.json"), "utf8")); } catch {}
@@ -1651,7 +1665,7 @@ function apply(ctx) {
   async function autoCommitFor(sessionId, turn) {
     if ((await coinstallReady).rewind) return;
     const cfg = await config();
-    if (cfg.gitAutoCommit === false) return;
+    if (cfg.enabled === false || cfg.gitAutoCommit !== true) return;
     const rootOfSession = await workspaceRootOf(sessionId);
     if (rootOfSession === undefined) return;
     const root = resolve(rootOfSession);
@@ -1775,6 +1789,31 @@ function apply(ctx) {
   };
 
   const api = {
+    async capabilities() {
+      return { coinstalled: await coinstallReady };
+    },
+    async inputHistory(payload) {
+      const sessionId = requireString(payload, "sessionId");
+      if (!isSafeStorageSegment(sessionId)) throw new BadRequestError("会话 ID 不合法");
+      if ((await coinstallReady).rewind) return { items: [] };
+      const events = await eventsOf(sessionId);
+      // Only direct human text, never agent/tool injections. Read-only and
+      // bounded; avoid silently truncating a message that may be reinserted.
+      const items = [];
+      let bytes = 0;
+      for (let i = events.length - 1; i >= 0 && items.length < 50; i--) {
+        const ev = events[i];
+        if (ev?.type !== "user/message" || ev.data?.source?.kind !== "user") continue;
+        const text = messageTextOf(ev.data?.content);
+        if (!text.trim()) continue;
+        const n = Buffer.byteLength(text, "utf8");
+        if (n > 65536) continue;
+        if (bytes + n > 1048576) break;
+        bytes += n;
+        items.push(text);
+      }
+      return { items: items.reverse() };
+    },
     async checkpoints(payload) {
       const sessionId = requireString(payload, "sessionId");
       const store = await storeFor(sessionId);

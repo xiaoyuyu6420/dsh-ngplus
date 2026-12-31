@@ -182,7 +182,7 @@ async function makeEnv() {
 // ---------------------------------------------------------------------------
 // mock cordis ctx (0.2.1-rc.2 contracts; see header comment)
 // ---------------------------------------------------------------------------
-function createMockContext({ sessionPersistence, workspaceRegistry } = {}) {
+function createMockContext({ sessionPersistence, workspaceRegistry, profileContext } = {}) {
   const handlers = new Map();
   const routes = [];
   const logs = [];
@@ -191,6 +191,7 @@ function createMockContext({ sessionPersistence, workspaceRegistry } = {}) {
   const services = new Map();
   if (sessionPersistence !== undefined) services.set("sessionPersistence", sessionPersistence);
   if (workspaceRegistry !== undefined) services.set("workspaceRegistry", workspaceRegistry);
+  if (profileContext !== undefined) services.set("profileContext", profileContext);
 
   const pushLog = (level) => (...args) => logs.push({ level, message: args.map((v) => (typeof v === "string" ? v : String(v))).join(" ") });
   const logger = { debug: pushLog("debug"), info: pushLog("info"), warn: pushLog("warn"), error: pushLog("error") };
@@ -794,7 +795,8 @@ defineCase("api 校验: 405 / 404 / 400（坏 JSON、缺字段、错类型、超
   assert.equal(huge.status, 400, `超大 body 应 400；实际 HTTP ${huge.status} body=${String(huge.body).slice(0, 200)}`);
 });
 
-defineCase("gitAutoCommit: turn/start 前把脏工作区提交为一次 commit", async (env) => {
+defineCase("gitAutoCommit: 显式开启才在 turn/start 提交一次", async (env) => {
+  await env.writeConfig({ gitAutoCommit: true });
   const ws = await env.ws();
   await initGitRepo(ws);
   const session = mkSession({ id: "s-git", cwd: ws });
@@ -816,6 +818,33 @@ defineCase("gitAutoCommit: turn/start 前把脏工作区提交为一次 commit",
   const status = await git(ws, ["status", "--porcelain"]);
   assert.equal(status.stdout.trim(), "", `提交后工作区应干净；实际=${status.stdout}`);
   assert.deepEqual(mock.warnings(), [], `不应有告警：${JSON.stringify(mock.warnings())}`);
+});
+
+defineCase("Dot coexistence: 默认不改 Git，输入历史仅只读直接用户消息", async (env) => {
+  const ws = await env.ws();
+  await initGitRepo(ws);
+  const events = [
+    ev("user/message", 1, { source: { kind: "user" }, content: [{ type: "text", text: "真实提问" }] }),
+    ev("user/message", 2, { source: { kind: "tool" }, content: [{ type: "text", text: "不应读入" }] }),
+    ev("user/message", 3, { source: { kind: "user" }, content: [{ type: "text", text: "再次提问" }] }),
+    ev("user/message", 4, { source: { kind: "user" }, content: [{ type: "text", text: "x".repeat(65537) }] })
+  ];
+  const session = mkSession({ id: "s-coexist-history", cwd: ws, events });
+  const { mock } = await env.start({ sessions: [session] });
+  const capability = await mock.api("capabilities", {});
+  assert.equal(capability.status, 200);
+  assert.equal(capability.json.value.coinstalled.rewind, false);
+  const history = await mock.api("inputHistory", { sessionId: session.id });
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.value.items, ["真实提问", "再次提问"]);
+  const bad = await mock.api("inputHistory", { sessionId: "../evil" });
+  assert.equal(bad.status, 400);
+  await writeFile(join(ws, "a.txt"), "A1");
+  mock.emit(session, turnStart(5, 1));
+  await waitForFile(baselinePath(env, session.id), "baseline");
+  await sleep(250);
+  assert.equal((await git(ws, ["log", "--format=%s"])).stdout.trim().split("\n").length, 1);
+  assert.ok((await git(ws, ["status", "--porcelain"])).stdout.includes("a.txt"));
 });
 
 defineCase("gitAutoCommit: 非 git 目录静默跳过；gitAutoCommit:false 不提交", async (env) => {
@@ -1387,10 +1416,26 @@ defineCase("同装检测: 同一 profile 同时装 dsh-rewind 与 dsh-ngplus 时
   const status = await mock.api("status", {});
   assert.equal(status.status, 200);
   assert.deepEqual(status.json.value.coinstalled, { rewind: true, profile: "web" });
+  assert.deepEqual((await mock.api("capabilities", {})).json.value.coinstalled, { rewind: true, profile: "web" });
+  assert.deepEqual((await mock.api("inputHistory", { sessionId: "s-co" })).json.value.items, []);
   const cps = await mock.api("checkpoints", { sessionId: "s-co" });
   assert.equal(cps.json.value.tracking, false, `同装时不应跟踪检查点；实际=${JSON.stringify(cps.json.value)}`);
   await sleep(100);
   assert.equal(existsSync(join(env.home, "storages", "dsh-ngplus", "s-co")), false, "同装时不应创建检查点目录");
+});
+
+defineCase("Dot coexistence: 其他 profile 同装不禁用当前 NG+", async (env) => {
+  const active = join(env.home, "profiles", "web");
+  const inactive = join(env.home, "profiles", "desktop");
+  await mkdir(active, { recursive: true });
+  await mkdir(inactive, { recursive: true });
+  const ng = "@xiaoyuyu6420/dsh-ngplus", rw = "@xiaoyuyu6420/dsh-rewind";
+  await writeFile(join(active, "package.json"), JSON.stringify({ dependencies: { [ng]: "0.6.0" } }));
+  await writeFile(join(inactive, "package.json"), JSON.stringify({ dependencies: { [ng]: "0.6.0", [rw]: "0.3.9" } }));
+  const session = mkSession({ id: "s-active-profile", cwd: await env.ws() });
+  const { mock } = await env.start({ sessions: [session], profileContext: { name: "web", dir: active } });
+  assert.deepEqual((await mock.api("capabilities", {})).json.value.coinstalled, { rewind: false });
+  assert.equal((await mock.api("checkpoints", { sessionId: "s-active-profile" })).json.value.tracking, true);
 });
 
 defineCase("同装检测: profile 里只有二周目时照常跟踪（不误伤）", async (env) => {

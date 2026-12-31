@@ -78,14 +78,14 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 - Saved prompts: phrases stored locally, click to fill the composer, editable
 - Continue: sends "continue"
-- Input history: pick from a list, or press ↑↓ in an empty composer
+- Input history: pick from the menu; native arrow keys are left to the host
 - Starred turns: lists starred messages, click to jump to that turn
 - Rest reminder: nudges you after a long stretch, can be turned on or off in the menu
 
 ### Host side
 
 - On every `turn/end`, stores a checkpoint of the workspace files (content-addressed snapshot; skips `.git`, `node_modules` and the like; honours `.gitignore`)
-- Optionally runs `git commit` before every `turn/start` (on by default)
+- Optionally runs `git commit` before every `turn/start` (off by default; explicitly opt in)
 - Exposes a restore API that returns the workspace to a given turn by event sequence
 
 ## Install
@@ -147,20 +147,20 @@ Host configuration lives in `~/.dsh/storages/dsh-ngplus/config.json`:
 ```json
 {
   "enabled": true,
-  "gitAutoCommit": true,
+  "gitAutoCommit": false,
   "gitCommitPrefix": "dsh: checkpoint before turn"
 }
 ```
 
 - `enabled: false`: turns file checkpoints off
-- `gitAutoCommit: false`: turns the pre-turn git commit off. The auto commit only runs when the session workspace is the root of the git repository, and is skipped while a merge, rebase or cherry-pick is in progress
+- `gitAutoCommit: true`: opts in to pre-turn git commits (off by default). The auto commit only runs when the session workspace is the root of the git repository, and is skipped while a merge, rebase or cherry-pick is in progress
 - Also tunable: `ignoreNames`, `ignorePatterns`, `trackSizeCap`, `blobSizeCap`, `maxFiles`, `maxTotalBlobBytes`, `enableGitignore`
 
 The client side is stored in the browser's localStorage:
 
 - `dsh-ngplus.phrases`: saved prompts
 - `dsh-ngplus.restIntervalMs`: rest reminder interval, 45 minutes by default
-- `dsh-ngplus.history.<sessionId>` and `dsh-ngplus.stars.<sessionId>`: input history and stars
+- `dsh-ngplus.stars.<sessionId>`: stars; input history is read on demand from host session events
 
 ## How it differs from other rewind / session tools
 
@@ -197,7 +197,7 @@ What NG+ does not claim: backups cover DSH sessions/settings/skills and NG+ own 
 - The rescue script restores session logs only (skips `session.lock`); settings, skills, checkpoints and archives are not restored.
 - On Windows, workspace-relative paths are stored with `/` (`lib/paths.js`); legacy backslash checkpoints are normalised on read for that machine's workspace — to move between machines use ZIP export/import.
 - Startup orphan-blob GC only removes blobs older than one hour that no baseline/turn references; it does not run periodically while the host is live.
-- Input history and stars live in the browser, per session. After a rewind or fork the turn numbers shift, so an old star may point at a different turn.
+- Input history is read from the host session (up to 50 entries); stars live in the browser, per session. After a rewind or fork the turn numbers shift, so an old star may point at a different turn.
 - For a cold session after a host restart, restore relies on the session persistence log, so the plugin must have created a checkpoint while the session was live.
 - Checkpoints live in `~/.dsh/storages/dsh-ngplus/` and are evicted by `maxTotalBlobBytes`. If the session workspace contains credential directories (for example the default workspace is inside your home directory), those files go into snapshots too. Exclude them with `ignoreNames` or `ignorePatterns`, or do not use a sensitive directory as a session workspace.
 - The button row and confirm bar are `position: fixed` layers anchored to the row. A transform or filter on an ancestor element could offset them; this has not happened on current hosts.

@@ -79,7 +79,7 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 ```json
 {
   "enabled": true,
-  "gitAutoCommit": true,
+  "gitAutoCommit": false,
   "gitCommitPrefix": "dsh: checkpoint before turn"
 }
 ```
@@ -87,7 +87,7 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 关闭后不记录任何文件检查点(回退只动对话) |
-| `gitAutoCommit` | `true` | 每轮 `turn/start` 前把脏工作区提交一次(仅当工作区就是 git 仓库根;merge/rebase 等状态跳过) |
+| `gitAutoCommit` | `false` | 每轮 `turn/start` 前把脏工作区提交一次(仅当工作区就是 git 仓库根;merge/rebase 等状态跳过) |
 | `gitCommitPrefix` | `dsh: checkpoint before turn` | 自动提交信息前缀 |
 | `ignoreNames` / `ignorePatterns` | 内置 | 追加忽略的文件名/模式 |
 | `trackSizeCap` / `blobSizeCap` | 5MB / 1MB | 超过 `blobSizeCap` 只记指纹不存内容(还原时跳过) |
@@ -100,7 +100,7 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 |---|---|
 | `dsh-ngplus.phrases` | 常用提示词短语 |
 | `dsh-ngplus.restIntervalMs` | 休息提醒间隔(默认 45 分钟) |
-| `dsh-ngplus.history.<sessionId>` | 输入历史(↑↓) |
+| 输入历史 | 按需读取宿主会话事件，不再写入 localStorage 或接管方向键 |
 | `dsh-ngplus.stars.<sessionId>` | 收藏 |
 
 ### 回退语义(重要)

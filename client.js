@@ -132,6 +132,8 @@ window.__ModuleLoader__.load({
       continueFailed: "发送「继续」失败",
       history: "输入历史",
       historyEmpty: "暂无历史",
+      historyLoading: "正在读取输入历史…",
+      historyUnavailable: "暂时无法读取历史，请重试",
       phrasePanel: "常用提示词",
       phraseEdit: "编辑",
       phraseSave: "保存",
@@ -356,6 +358,8 @@ window.__ModuleLoader__.load({
       continueFailed: "Sending “continue” failed",
       history: "Input history",
       historyEmpty: "No history",
+      historyLoading: "Loading input history…",
+      historyUnavailable: "History unavailable; please retry",
       phrasePanel: "Saved prompts",
       phraseEdit: "Edit",
       phraseSave: "Save",
@@ -498,13 +502,6 @@ window.__ModuleLoader__.load({
       lineageUntitled: "Untitled session",
     };
 
-    // ---- module-level state ----
-    let pluginCtx = null;
-    let currentSessionId = null;
-    let historyIndex = -1;
-    const historyCache = new Map();
-    const wrappedSessions = new Set();
-
     // ---- crash-proofing primitives ----
 
     /** Run a pure-ish computation; on throw, return `fallback` instead of crashing the slot. */
@@ -565,9 +562,9 @@ window.__ModuleLoader__.load({
       return body.value;
     }
 
-    // ---- 同装检测：同一个 profile 同时装了 dsh-rewind 时，二周目退让 ----
-    // host 的 status 接口会看 profile 的 package.json；拿到结果前按「未同装」渲染。
-    let rewindCoinstalled = false;
+    // Do not render duplicate actions before host capability is known. A failed
+    // capability request is fail-closed and can retry when a slot remounts.
+    let rewindBlocked = true;
     let capabilityLoaded = false;
     let capabilityPromise = null;
     const coinstallWaiters = new Set();
@@ -577,20 +574,21 @@ window.__ModuleLoader__.load({
       }
     }
     function loadCapability() {
-      if (capabilityLoaded) return capabilityPromise ?? Promise.resolve();
-      capabilityPromise ??= callApi("status", {}).then((status) => {
-        rewindCoinstalled = status?.coinstalled?.rewind === true;
-      }, () => undefined).then(() => {
+      if (capabilityLoaded) return Promise.resolve();
+      capabilityPromise ??= callApi("capabilities", {}).then((value) => {
+        rewindBlocked = value?.coinstalled?.rewind !== false;
         capabilityLoaded = true;
+      }, () => { rewindBlocked = true; }).finally(() => {
+        capabilityPromise = null;
         notifyCapability();
       });
       return capabilityPromise;
     }
     function useRewindBlocked() {
-      const [blocked, setBlocked] = useState(rewindCoinstalled);
+      const [blocked, setBlocked] = useState(rewindBlocked);
       useEffect(() => {
         let alive = true;
-        const sync = () => { if (alive) setBlocked(rewindCoinstalled); };
+        const sync = () => { if (alive) setBlocked(rewindBlocked); };
         coinstallWaiters.add(sync);
         sync();
         void loadCapability();
@@ -726,42 +724,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    // ---- input history ----
-    function historyKey(sessionId) { return `dsh-ngplus.history.${sessionId}`; }
-    function loadHistory(sessionId) {
-      const arr = readStore(historyKey(sessionId), []);
-      if (!Array.isArray(arr)) return [];
-      return arr.filter((s) => typeof s === "string" && s !== "");
-    }
-    function saveHistory(sessionId, arr) { writeStore(historyKey(sessionId), arr.slice(-50)); }
-    function ensurePromptWrapped(sessionId) {
-      if (pluginCtx === null || wrappedSessions.has(sessionId)) return;
-      const binding = safeCompute(undefined, () => pluginCtx.sessions.binding(sessionId));
-      if (binding === undefined || binding.session === undefined) return;
-      const session = binding.session;
-      if (session.__rewindHistoryWrapped === true) return;
-      session.__rewindHistoryWrapped = true;
-      wrappedSessions.add(sessionId);
-      const original = safeCompute(null, () => session.prompt.bind(session));
-      if (original === null) return;
-      session.prompt = async (content, mode, signal, requestId) => {
-        const text = safeCompute("", () => {
-          if (typeof content === "string") return content;
-          if (Array.isArray(content)) return content.filter((b) => b?.type === "text").map((b) => b.text ?? "").join("\n");
-          return "";
-        });
-        if (text.trim() !== "") {
-          const arr = loadHistory(sessionId);
-          arr.push(text);
-          saveHistory(sessionId, arr);
-          historyCache.set(sessionId, arr);
-          historyIndex = -1;
-        }
-        return original(content, mode, signal, requestId);
-      };
-    }
-    function setDraftNow(sessionId, text) { void setDraftOn(pluginCtx, sessionId, text); }
-
+    // Input history is read from the host's existing session event log on demand.
+    // Never replace session.prompt or consume document-wide arrow keys.
     // ---- starred ----
     function starsKey(sessionId) { return `dsh-ngplus.stars.${sessionId}`; }
     function loadStars(sessionId) {
@@ -1344,13 +1308,6 @@ window.__ModuleLoader__.load({
 
     const PHRASES_KEY = "dsh-ngplus.phrases";
     function loadPhrases() { return loadPhraseObjects(); }
-    function useActiveSession(sessionId) {
-      useEffect(() => {
-        currentSessionId = sessionId;
-        historyIndex = -1; // 切会话后旧的 ↑↓ 游标不再有效
-        return () => { if (currentSessionId === sessionId) currentSessionId = null; };
-      }, [sessionId]);
-    }
     // ---- composer quick menu ----
     // 原本这里有 5 个无文字小图标（提示词 / 继续 / 历史 / 收藏 / 心情）。反馈「看不懂、很乱」后
     // 收成一个带文字的「快捷 ▾」按钮 + 菜单：每项都有文字标签，不再占一排。
@@ -1370,7 +1327,7 @@ window.__ModuleLoader__.load({
       return REST_DEFAULT_MS;
     }
 
-    function useCompanion(ctx, sessionId, t) {
+    function useCompanion(ctx, sessionId, t, enabled) {
       const readRunning = () => safeCompute(false, () => ctx.sessions.list.getSnapshot().byId[sessionId]?.running === true);
       const [running, setRunning] = useState(readRunning);
       const [mood, setMood] = useState(null);
@@ -1379,6 +1336,7 @@ window.__ModuleLoader__.load({
       const lastRemind = useRef(0);
 
       useEffect(() => {
+        if (!enabled) return;
         const id = setInterval(() => {
           const now = Date.now();
           const r = readRunning();
@@ -1396,15 +1354,15 @@ window.__ModuleLoader__.load({
           setMood((m) => (m !== null && m.until < now ? null : m));
         }, 1000);
         return () => clearInterval(id);
-      }, [sessionId, ctx, t]);
+      }, [sessionId, ctx, t, enabled]);
 
       return mood;
     }
 
     function QuickMenu(props) {
       const { sessionId, t, ctx } = props;
-      useActiveSession(sessionId);
-      const mood = useCompanion(ctx, sessionId, t);
+      const rewindBlocked = useRewindBlocked();
+      const mood = useCompanion(ctx, sessionId, t, !rewindBlocked);
       const [open, setOpen] = useState(false);
       const [view, setView] = useState("root");
       const [editing, setEditing] = useState(false);
@@ -1414,14 +1372,27 @@ window.__ModuleLoader__.load({
       const [actionEditing, setActionEditing] = useState(false);
       const [actionDraft, setActionDraft] = useState("");
       const [favs, setFavs] = useState(loadFavorites);
-      const [items, setItems] = useState(() => historyCache.get(sessionId) ?? loadHistory(sessionId));
+      const [items, setItems] = useState([]);
+      const [historyStatus, setHistoryStatus] = useState("idle");
       const [stars, setStars] = useState(() => loadStars(sessionId));
       const [busy, setBusy] = useState(false);
       const [failed, setFailed] = useState(false);
       const [restOn, setRestOn] = useState(() => restEnabled());
-      const rewindBlocked = useRewindBlocked();
 
-      useEffect(() => { ensurePromptWrapped(sessionId); }, [sessionId]);
+      useEffect(() => {
+        if (rewindBlocked || view !== "history") return;
+        let alive = true;
+        setItems([]);
+        setHistoryStatus("loading");
+        void callApi("inputHistory", { sessionId }).then((value) => {
+          if (!alive) return;
+          setItems(Array.isArray(value?.items) ? value.items : []);
+          setHistoryStatus("ready");
+        }, () => {
+          if (alive) setHistoryStatus("error");
+        });
+        return () => { alive = false; };
+      }, [view, sessionId, rewindBlocked]);
 
       const close = () => { setOpen(false); setView("root"); setEditing(false); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
@@ -1435,7 +1406,7 @@ window.__ModuleLoader__.load({
         return () => document.removeEventListener("pointerdown", onDown, true);
       }, [open]);
       const openView = (v) => {
-        if (v === "history") setItems(historyCache.get(sessionId) ?? loadHistory(sessionId));
+        if (v === "history") { setItems([]); setHistoryStatus("loading"); }
         if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); }
         if (v === "actions") setActions(loadQuickActions());
         setEditing(false);
@@ -1544,7 +1515,9 @@ window.__ModuleLoader__.load({
                 : view === "history"
                   ? h("div", { className: "ngp-menu__body" },
                       menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
-                      items.length === 0
+                      historyStatus === "loading" || historyStatus === "error"
+                        ? h("div", { className: "ngp-menu-empty", role: "status" }, t(historyStatus === "loading" ? "historyLoading" : "historyUnavailable"))
+                        : items.length === 0
                         ? h("div", { className: "ngp-menu-empty" }, t("historyEmpty"))
                         : items.slice().reverse().map((p, i) => h("button", { key: `${i}-${p.slice(0, 20)}`, type: "button", className: "ngp-row", onClick: () => insert(p) }, h("span", { className: "ngp-row__label" }, p))))
                   : h("div", { className: "ngp-menu__body" },
@@ -2168,7 +2141,9 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!open) return;
-        const onKey = (e) => { if (e.key === "Escape") { setOpen(false); setNote(""); } };
+        const onKey = (e) => {
+          if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && (anchorRef.current?.contains(e.target) || floatRef.current?.contains(e.target))) { setOpen(false); setNote(""); }
+        };
         const onDown = (e) => {
           safeDom(() => {
             const target = e.target;
@@ -2179,10 +2154,10 @@ window.__ModuleLoader__.load({
             setNote("");
           });
         };
-        document.addEventListener("keydown", onKey, true);
+        document.addEventListener("keydown", onKey);
         document.addEventListener("mousedown", onDown, true);
         return () => {
-          document.removeEventListener("keydown", onKey, true);
+          document.removeEventListener("keydown", onKey);
           document.removeEventListener("mousedown", onDown, true);
         };
       }, [open]);
@@ -2499,8 +2474,6 @@ window.__ModuleLoader__.load({
     return {
       inject: ["slots", "sessions", "workspaces", "uiWorkspace", "locale"],
       apply(ctx) {
-        pluginCtx = ctx;
-
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), "dsh-ngplus: locale");
 
         ctx.effect(() => {
@@ -2742,35 +2715,7 @@ window.__ModuleLoader__.load({
           name: "plugins.bundle.config", key: SELF_NAME, locale: NS
         }, (p) => guardSlot("plugins.bundle.config", ArchivePanel({ ...p, ctx }))));
 
-        ctx.effect(() => {
-          const onKey = (e) => {
-            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-            const sid = currentSessionId;
-            if (sid == null) return;
-            const hist = historyCache.get(sid) ?? loadHistory(sid);
-            if (hist.length === 0) return;
-            const focused = safeCompute(null, () => document.activeElement);
-            if (focused === null || focused === undefined) return;
-            const editable = focused.tagName === "TEXTAREA" || focused.tagName === "INPUT"
-              || focused.isContentEditable === true
-              || safeCompute(false, () => focused.getAttribute("role") === "textbox")
-              || safeCompute(false, () => focused.getAttribute("contenteditable") === "true");
-            if (!editable) return;
-            const empty = safeCompute(false, () => {
-              const raw = focused.value !== undefined ? focused.value : focused.textContent;
-              return (raw ?? "").trim() === "";
-            });
-            if (!empty) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.key === "ArrowUp") historyIndex = historyIndex < 0 ? hist.length - 1 : Math.max(0, historyIndex - 1);
-            else historyIndex = historyIndex < 0 ? hist.length - 1 : Math.min(hist.length - 1, historyIndex + 1);
-            const text = hist[historyIndex];
-            if (text !== undefined) setDraftNow(sid, text);
-          };
-          document.addEventListener("keydown", onKey, true);
-          return () => document.removeEventListener("keydown", onKey, true);
-        }, "dsh-ngplus: input history keys");
+
       }
     };
   }

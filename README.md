@@ -26,7 +26,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ![回退确认](assets/screenshots/rollback-confirm.png)
 
-输入框旁还有一个「快捷 ▾」菜单：常用提示词、输入历史、一键继续、收藏、复制本轮为 Markdown、休息提醒。
+输入框旁还有一个「快捷 ▾」菜单：常用提示词、输入历史、一键继续、收藏、复制本轮为 Markdown、休息提醒。历史通过菜单读取，不接管全局方向键。
 
 | 回退前先看会动几个文件 | 改完问题再发 |
 |---|---|
@@ -34,7 +34,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 | 回退后：新会话接上历史，原问题回到输入框 | 输入框旁的「快捷 ▾」菜单 |
 | ![](assets/screenshots/after-rollback.png) | ![](assets/screenshots/quick-menu.png) |
 
-可选的 git 自动提交：每轮开始前 commit 一次，只在会话工作区就是仓库根目录、且不在 merge/rebase 中时执行。默认开，配置在 `~/.dsh/storages/dsh-ngplus/config.json`。
+可选的 git 自动提交：每轮开始前 commit 一次，只在会话工作区就是仓库根目录、且不在 merge/rebase 中时执行。默认关闭（明确设置 `gitAutoCommit: true` 才开启），配置在 `~/.dsh/storages/dsh-ngplus/config.json`。
 
 ## 存档（0.2.0 新增，0.3.0 补全）
 
@@ -109,7 +109,7 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 
 - 检查点只记会话工作区内的文件；`.gitignore` 排除的路径不快照。
 - 单文件超过 `blobSizeCap`（默认 1 MiB）只记指纹、不存内容，还原时跳过并计入 `skipped`；总量超过 blob 预算（默认 500 MiB）时不再存新 blob，跳过项如实上报，不会假装快照完整。
-- 输入历史和收藏存在浏览器本地、按会话隔离（历史上限 50 条、收藏上限 200 条/会话）；回退/分叉后轮次号会变，旧收藏可能指向不同轮次。
+- 输入历史直接读取宿主会话消息（最多 50 条，极长消息不截断回填）；收藏按会话存在浏览器本地（上限 200 条/会话）；回退/分叉后轮次号会变，旧收藏可能指向不同轮次。
 - 存档 MVP 只做整库备份与单会话找回：不能只恢复设置或技能，不能整库回滚（会覆盖现有数据，所以没做）；不能从 dsh-backup 的归档导入（0.2.x 再说）。
 - 存档里的会话列表只有会话编号、工作区、大小和时间，不解析会话正文（不引入 zstd 依赖）。
 - 定时备份只备二周目自有数据（检查点、存档、分叉映射、配置），不备 DSH 会话/设置/技能；默认关闭。间隔按小时配置（1–720），错过多个周期只补跑一次，不连环追。

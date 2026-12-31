@@ -37,6 +37,8 @@
   "continueFailed": "发送「继续」失败",
   "history": "输入历史",
   "historyEmpty": "暂无历史",
+  "historyLoading": "正在读取输入历史…",
+  "historyUnavailable": "暂时无法读取历史，请重试",
   "phrasePanel": "常用提示词",
   "phraseEdit": "编辑",
   "phraseSave": "保存",

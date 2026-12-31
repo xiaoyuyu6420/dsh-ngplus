@@ -304,6 +304,16 @@ async function main() {
   }
   check("dsh plugin add 成功", true);
 
+  // Optional real companion plugin. The caller supplies a local tarball;
+  // never install into the user's own profile or bypass host compatibility.
+  const rewindTarball = process.env.NGPLUS_TEST_REWIND_TARBALL;
+  if (rewindTarball) {
+    const peer = run(cli.bin, ["plugin", "--profile", "web", "add", path.resolve(rewindTarball)], { env: isolatedEnv(), cwd: path.dirname(home) });
+    if (!peer.ok) throw new Error("dsh-rewind companion installation failed: " + tail(peer.stdout + peer.stderr, 15));
+    check("真实 dsh-rewind 插件安装成功", true);
+  }
+
+
   const installedIndex = path.join(home, "profiles", "web", "node_modules", ...PLUGIN_NAME.split("/"), "index.js");
   const installedPkg = path.join(home, "profiles", "web", "package.json");
   let profilePkg = {};
@@ -382,6 +392,16 @@ async function main() {
     `HTTP ${postRes.status} body=${postBody.slice(0, 300)}`,
   );
 
+  const capabilities = await fetch(`${base}/dsh-ngplus/api/capabilities`, authed({ method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(15000) }));
+  const caps = await capabilities.json();
+  check("NG+ capability detects installed companion", capabilities.ok && caps.value?.coinstalled?.rewind === Boolean(rewindTarball), JSON.stringify(caps));
+  if (rewindTarball) {
+    const peerRes = await fetch(`${base}/dsh-rewind/api/checkpoints`, authed({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "coexist-unknown" }), signal: AbortSignal.timeout(15000) }));
+    const peerBody = await peerRes.json();
+    check("dsh-rewind 自己的 API 仍独立有效", peerRes.ok && peerBody.ok === true, JSON.stringify(peerBody));
+    check("dsh-rewind client bundle 同时提供", combos.some((item) => item.includes("@xiaoyuyu6420/dsh-rewind/client.js")));
+  }
+
   const getRes = await fetch(`${base}${apiPath}`, authed({ signal: AbortSignal.timeout(15_000) }));
   const getBody = await getRes.text();
   let getJson;
@@ -423,8 +443,8 @@ async function main() {
   };
   const arcStatus = await archiveApi("status", {});
   check(
-    "status: archiveEnabled=true、coinstalled.rewind=false、返回数据目录",
-    arcStatus.status === 200 && arcStatus.json?.value?.archiveEnabled === true && arcStatus.json?.value?.coinstalled?.rewind === false && typeof arcStatus.json?.value?.dir === "string",
+    "status: archiveEnabled=true、同装状态准确、返回数据目录",
+    arcStatus.status === 200 && arcStatus.json?.value?.archiveEnabled === true && arcStatus.json?.value?.coinstalled?.rewind === Boolean(rewindTarball) && typeof arcStatus.json?.value?.dir === "string",
     `HTTP ${arcStatus.status} body=${arcStatus.text.slice(0, 240)}`,
   );
   const arcCreated = await archiveApi("archiveCreate", { label: "e2e" });

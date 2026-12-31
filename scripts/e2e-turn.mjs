@@ -74,6 +74,7 @@ let bootLogPath = null;
 let bootLogStream = null;
 let fakeModel = null;
 let home = null;
+let userHome = null;
 let packDir = null;
 let workspace = null;
 let bootPort = 0;
@@ -129,7 +130,7 @@ function findDshCli() {
 
 /** 隔离环境：自己的 HOME/DSH_HOME，清掉宿主注入的 DSH_* 与会话变量。 */
 function isolatedEnv() {
-  const env = { ...process.env, DSH_HOME: home, HOME: home, USERPROFILE: home };
+  const env = { ...process.env, DSH_HOME: home, HOME: userHome, USERPROFILE: userHome };
   for (const key of Object.keys(env)) {
     if (key === "DSH_HOME") continue;
     if (key.startsWith("DSH_")) delete env[key];
@@ -438,9 +439,11 @@ async function main() {
   console.log(`[e2e-turn] pnpm=${(pnpm.stdout || "").trim()}`);
 
   home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-home-"));
+  // Keep package-manager caches outside the data directory, just like a real install.
+  userHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-user-"));
   packDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-pack-"));
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-ngplus-turn-ws-"));
-  console.log(`[e2e-turn] 隔离 DSH_HOME=${home}`);
+  console.log(`[e2e-turn] 隔离 DSH_HOME=${home}; HOME=${userHome}`);
   console.log(`[e2e-turn] 隔离工作区=${workspace}`);
 
   // 初始工作区内容（baseline 应捕获它）
@@ -473,6 +476,18 @@ async function main() {
     }
     throw new Error(`dsh plugin add 失败（非网络原因）：exit ${add.status}`);
   }
+  const backupTarball = process.env.NGPLUS_TEST_BACKUP_TARBALL;
+  if (backupTarball) {
+    const peer = run(cli.bin, ["plugin", "--profile", "web", "add", path.resolve(backupTarball)], { env: isolatedEnv(), cwd: path.dirname(home) });
+    if (!peer.ok) throw new Error("dsh-backup companion installation failed: " + tail(peer.stdout + peer.stderr, 15));
+    check("真实 dsh-backup 插件安装成功", true);
+  }
+  const rewindTarball = process.env.NGPLUS_TEST_REWIND_TARBALL;
+  if (rewindTarball) {
+    const peer = run(cli.bin, ["plugin", "--profile", "web", "add", path.resolve(rewindTarball)], { env: isolatedEnv(), cwd: path.dirname(home) });
+    if (!peer.ok) throw new Error("dsh-rewind companion installation failed: " + tail(peer.stdout + peer.stderr, 15));
+    check("真实 dsh-rewind 插件安装成功", true);
+  }
   const installedIndex = path.join(home, "profiles", "web", "node_modules", ...PLUGIN_NAME.split("/"), "index.js");
   check("插件装进隔离 web profile", fs.existsSync(installedIndex), installedIndex);
 
@@ -489,6 +504,23 @@ async function main() {
   const sessionId = `e2e-turn-${crypto.randomUUID()}`;
   const created = await rpc("session/create", { request: { cwd: workspace, sessionId } });
   check("RPC session/create 建出真实会话", created?.sessionId === sessionId, JSON.stringify(created));
+
+  if (rewindTarball) {
+    const accepted = await rpc("session/prompt", { request: { requestId: crypto.randomUUID(), sessionId, mode: "queue", content: [{ type: "text", text: "只回复一句确认。" }] } });
+    check("同装下真实 prompt 被接受", accepted?.accepted === true);
+    const rewindCheckpoint = path.join(home, "storages", "dsh-rewind", sessionId, "turn-1.json");
+    await waitFor(() => fs.existsSync(rewindCheckpoint), { timeoutMs: TURN_TIMEOUT_MS, label: "rewind checkpoint" });
+    check("dsh-rewind 正常生成自己的检查点", fs.existsSync(rewindCheckpoint));
+    const capability = await pluginApi("capabilities", {});
+    check("NG+ 确认同装退让", capability.coinstalled?.rewind === true, JSON.stringify(capability));
+    const ng = await pluginApi("checkpoints", { sessionId });
+    check("NG+ 不生成重复检查点", ng.tracking === false && !fs.existsSync(path.join(home, "storages", "dsh-ngplus", sessionId)), JSON.stringify(ng));
+    const logs = fs.readFileSync(bootLogPath, "utf8");
+    check("两个插件无启动崩溃", !/slot entry crashed|failed to compose|plugin .*failed to load|uncaught|unhandled/i.test(logs));
+    const failed = results.filter((item) => !item.ok);
+    console.log(`\n[e2e-turn coexist] 结果: ${results.length-failed.length}/${results.length} 通过`);
+    return failed.length === 0 ? 0 : 1;
+  }
 
   // 轮 1：模型请求到达后（baseline 已落盘）改工作区，制造「轮内改动」——
   // 这样 turn-1 检查点与 baseline 的内容不同，A3/A4 才能区分。
@@ -524,6 +556,22 @@ async function main() {
   check("轮 2 prompt 被接受（同一会话续跑）", accepted2?.accepted === true, JSON.stringify(accepted2));
   const turn2 = await waitForTurnCheckpoint(sessionId, 2);
   check("轮 2 真实 turn/end 后落出 turn-2 检查点", turn2.checkpoint.turn === 2, JSON.stringify(turn2.checkpoint));
+
+  const history = await pluginApi("inputHistory", { sessionId });
+  check("输入历史从真实宿主日志读取，不改 session.prompt", JSON.stringify(history.items) === JSON.stringify(["请只回复一句确认，不要使用任何工具。", "再确认一次，仍然不要使用工具。"]), JSON.stringify(history));
+  if (backupTarball) {
+    const before = await fetch(`http://127.0.0.1:${bootPort}/dsh-backup/settings`, { headers: authHeaders(), signal: AbortSignal.timeout(15000) });
+    check("NG+ 运行两轮后 dsh-backup 设置读接口仍可用", before.status === 200, "HTTP " + before.status);
+    const backup = await rpc("backupPanel/backup", {}, 120000);
+    check("dsh-backup 能在 NG+ 共存时实际生成备份", backup?.ok === true && typeof backup.path === "string" && fs.existsSync(backup.path), JSON.stringify(backup).slice(0, 400));
+    if (backup?.ok && typeof backup.path === "string") {
+      const verified = await rpc("backupPanel/verify", { selector: "latest" }, 120000);
+      check("共存备份重新校验成功", verified?.ok === true && verified.results?.length > 0 && verified.results.every((it) => it.ok === true), JSON.stringify(verified).slice(0, 300));
+      const tar = run("tar", ["-tzf", backup.path]);
+      check("备份包含 NG+ 自有检查点，不吞掉插件数据", tar.ok && tar.stdout.includes(`storages/dsh-ngplus/${sessionId}/turn-2.json`), "tar exit " + tar.status);
+    }
+
+  }
 
   // 轮 2 之后继续改：A → dirty，新建 C（restore 时都应被回退）
   fs.writeFileSync(path.join(workspace, "A.txt"), CONTENT.dirty);
@@ -943,6 +991,7 @@ try {
     console.log(`[e2e-turn] --keep：保留 DSH_HOME=${home} 工作区=${workspace} 日志=${bootLogPath}`);
   } else {
     if (home !== null) fs.rmSync(home, { recursive: true, force: true });
+    if (userHome !== null) fs.rmSync(userHome, { recursive: true, force: true });
     if (workspace !== null) fs.rmSync(workspace, { recursive: true, force: true });
     if (packDir !== null) fs.rmSync(packDir, { recursive: true, force: true });
   }

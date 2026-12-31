@@ -347,6 +347,16 @@ async function main() {
   console.log(`[check-client-static] file=${TARGET}`);
   console.log(`[check-client-static] bytes=${Buffer.byteLength(source)} sha256=${digest} strict=${STRICT}`);
 
+  // Coexistence guard: input history must not monkey-patch host methods
+  // or capture the native/global ArrowUp/ArrowDown keys again.
+  if (/\.prompt\s*=(?!=|>)/.test(source) || /__rewindHistoryWrapped/.test(source)) {
+    fail("插件不能替换宿主 session.prompt");
+  }
+  if (/["']Arrow(?:Up|Down)["']/.test(source)) {
+    fail("输入历史不得接管方向键，须使用菜单与宿主正常交互");
+  }
+  info("共存约束：无宿主 prompt 替换、无方向键接管");
+
   // ---------- 1) 静态扫描 ----------
   const aliases = new Set();
   for (const match of source.matchAll(/(?:^|[;{}()\s,])([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*ctx\s*(?=[;,\n)])/g)) {
