@@ -173,7 +173,7 @@ function favRows(tree) {
 }
 function chipRows(tree) {
   const out = [];
-  walk(tree, (d) => { if (d.type === "button" && String(d.props?.className).includes("ngp-chip")) out.push(d); });
+  walk(tree, (d) => { if (d.type === "button" && String(d.props?.className).includes("ngp-chip") && d.props?.["data-dsh-ngplus-phrase-sort"] === undefined) out.push(d); });
   return out;
 }
 function clickBtn(desc) {

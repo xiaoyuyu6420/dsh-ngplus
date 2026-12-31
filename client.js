@@ -2312,7 +2312,7 @@ window.__ModuleLoader__.load({
                               h("div", { className: "ngp-chip-row" },
                                 h("span", { className: "ngp-row__hint" }, t("phraseSortLabel")),
                                 ...[["default", "phraseSortDefault"], ["recent", "phraseSortRecent"], ["most", "phraseSortMost"]].map(([mode, key]) =>
-                                  h("button", { type: "button", className: `ngp-chip${phraseSort === mode ? " ngp-chip--active" : ""}`, onClick: () => setPhraseSort(mode) }, t(key)))),
+                                  h("button", { type: "button", className: `ngp-chip${phraseSort === mode ? " ngp-chip--active" : ""}`, "data-dsh-ngplus-phrase-sort": mode, onClick: () => setPhraseSort(mode) }, t(key)))),
                               visiblePhrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, phrases.length === 0 ? t("phraseEmpty") : t("phraseNoMatch")) : null,
                               visibleSortedPhrases.map((p, i) => h("div", { key: `${p.title}-${p.text.slice(0, 12)}`, className: "ngp-fav" },
                                 h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => { touchPhrase(p); insert(p.text); } },
