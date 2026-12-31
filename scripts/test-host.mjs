@@ -2444,7 +2444,12 @@ defineCase("M2 定时备份: 首次立刻跑一次、锚点落盘、未到期不
   await writeFile(schedulePath, JSON.stringify(sched));
   mock2.disposeAll();
   const { mock: mock3 } = await env.start();
-  await waitFor(async () => (await mock3.api("archiveList", {})).json.value.archives.length === 2, "补跑一次备份");
+  // 备份先落存档、后写 schedule.json：必须等两者都到位，避免读到上一轮的锚点
+  await waitFor(async () => {
+    const list = (await mock3.api("archiveList", {})).json.value.archives;
+    if (list.length !== 2) return false;
+    try { return (await readJsonFile(schedulePath)).nextAt > Date.now() + 3000_000; } catch { return false; }
+  }, "补跑一次备份并写入新锚点");
   await sleep(250);
   const archives = (await mock3.api("archiveList", {})).json.value.archives;
   assert.equal(archives.length, 2, "错过多个周期只补跑一次，不得连环追周期");
@@ -2553,7 +2558,10 @@ defineCase("M2 定时备份设置接口: setAutoBackup 写配置并即时生效�
   const rawCfg = JSON.parse(await readFile(join(env.home, "storages", "dsh-ngplus", "config.json"), "utf8"));
   assert.equal(rawCfg.autoBackupEnabled, true);
   assert.equal(rawCfg.autoBackupIntervalHours, 12);
-  await waitFor(async () => (await mock.api("archiveList", {})).json.value.archives.length === 1, "开启后立即备份一次");
+  await waitFor(async () => {
+    const value = (await mock.api("archiveList", {})).json.value;
+    return value.archives.length === 1 && typeof value.autoBackup.nextAt === "number" && value.autoBackup.nextAt > Date.now() + 11 * 3600_000;
+  }, "开启后立即备份一次并写入下次时间");
   const after = await mock.api("archiveList", {});
   assert.equal(after.json.value.autoBackup.enabled, true);
   assert.equal(after.json.value.autoBackup.intervalHours, 12);

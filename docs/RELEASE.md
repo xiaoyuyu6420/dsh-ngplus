@@ -3,13 +3,13 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.6.1 源码，实际发布状态以注册表为准）
+## 1. 渠道一览（0.6.1）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出（见下方发版记录） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | 以 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 version` 实际返回为准 | 首次发布需要有权限的账号；自动发布使用本仓库的 `NPM_TOKEN`，未来可配置可信发布 |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
@@ -50,6 +50,18 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 5. 发布后核对 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 dist.integrity` 与 GitHub tarball 的 SHA-512。配置可信发布（OIDC）需先确认包已在 npm 创建，后续单独验证配置。
 
 ## 4. 发版记录
+
+### 0.6.1（2027-01-01）
+
+安全与共存修复（并入 dot/safety-ui-20261231 分支，保留其 9 个提交）：
+- 存档 manifest 严格校验（schema/id/entries/路径），损坏存档不再当正常备份；自动轮换保留坏档供 rescue；文件访问拒绝越界路径、符号链接与非普通文件；嵌套凭据文件按名称过滤。
+- 离线 rescue 先校验与暂存再提交；doctor 与启动 GC 遇到不完整检查点引用时保留 blob（不再误删）。
+- 图谱/对比/回退面板脱离宿主裁切容器、按视口定位；文件回退默认不选中，预览失败不能确认；盲选隐藏身份并随机分配 A/B；采用归档分支先确认所选会话已取消归档，再归档另一条，不主动停止运行中的任务。
+- 插件共存：移除 `session.prompt` 替换、共享对象标记、全局方向键拦截；输入历史改由快捷菜单按需只读；同 profile 活动 Rewind 才让位，旧宿主保守退让；Git 自动提交默认关闭（`gitAutoCommit: true` 才启用）。
+- 测试：test-host 59→70（含 0.6.1 存档安全、共存、升级回归）；test-doctor 12→14；e2e-host 20→21；e2e-turn 47/45→48/46；新增 `scripts/e2e-exec.mjs` 升级验收 18 项；新增 `lib/archive-safety.js`。
+- 修复调度备份测试竞态：`setAutoBackup`/补跑测试改为同时等待存档落地与新 `nextAt` 写入，避免偶发读到旧锚点；host 单测连续 3 次 70/70。
+- 门禁（main 上实测，三宿主 0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：ZIP 27/27、host 70/70、doctor 14/14、client 静态 PASS、契约 20/20 ×3、host e2e 21/21 ×3、e2e-turn 48/48（0.3）/46/46（0.4、0.4.1）、e2e-archive 53/53 ×3。
+- 文档：README/README.en 门禁表同步为实测数字；`docs/DOT-SAFETY-UI-REVIEW.md` 记录验收过程。
 
 ### 0.6.0（2026-12-31）
 

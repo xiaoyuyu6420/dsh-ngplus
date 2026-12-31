@@ -65,7 +65,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 适配 DSH 0.3.x、0.4.0-rc.x 和 0.4.1-alpha.1（都做过真机测试，契约复核记录在 [docs/](docs/) 里：[0.2.1-rc.2 → rc.5](docs/compat-rc5.md)、[0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md)、[0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md)、[0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md)、[0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md)）。
 
 ```sh
-# 推荐：从 Releases 下载与所需版本对应的 tarball；0.6.1 发布后可用
+# 推荐：从 Releases 下载与所需版本对应的 tarball
 dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.1/dsh-ngplus-0.6.1.tgz
 
 # GitHub 源码直装（跟随 main，非固定发布版）
@@ -127,16 +127,17 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 ## 测试
 
-0.6.0 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
+0.6.1 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|
 | ZIP 对抗单测 | 27/27 | 27/27 |
-| host 单测（含 M1/M4/M5/M6/M7/M8/M2/M3、0.3.1 稳定性与 0.4.0 分支对比） | 59/59 | 59/59（0.4.1-alpha.1 同为 59/59） |
+| host 单测（含 M1/M4/M5/M6/M7/M8/M2/M3、0.3.1 稳定性、0.4.0 分支对比、0.6.1 存档安全与插件共存） | 70/70 | 70/70 |
+| 离线体检 doctor 单测 | 14/14 | 14/14 |
 | client 静态守卫 | PASS | PASS |
 | 运行时契约（含 C13 头部槽） | 20/20 | 20/20 |
-| host e2e（隔离 profile 真装真启） | 20/20 | 20/20 |
-| 真实轮次 e2e（假模型两轮 + 分叉映射 + 分支对比 + diff 预览 + 归档治理 + 轮次读数） | 47/47 | 45/45（0.4.1-alpha.1 同 45/45；G 段删除链路按 0.4 写句柄设计跳过 2 项） |
+| host e2e（隔离 profile 真装真启） | 21/21 | 21/21 |
+| 真实轮次 e2e（假模型两轮 + 分叉映射 + 分支对比 + diff 预览 + 归档治理 + 轮次读数） | 48/48 | 46/46（0.4.1-alpha.1 同 46/46；G 段删除链路按 0.4 写句柄设计跳过 2 项） |
 | 存档 e2e（备份/校验/增改/演练/找回/删除/导出导入对抗） | 53/53 | 53/53 |
 
 跑法见 [docs/RELEASE.md](docs/RELEASE.md)。

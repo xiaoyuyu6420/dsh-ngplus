@@ -5,7 +5,7 @@
 
 ## 1. 安装
 
-本文示例对应源码 0.6.1。正式安装与离线包以 [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest) 实际存在的版本为准；0.6.1 的固定链接需等该版本发布。
+本文示例对应源码 0.6.1。正式安装与离线包以 [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest) 实际存在的版本为准；0.6.1 已发布。
 
 ### 方式 A:桌面端插件管理器(推荐桌面端)
 
