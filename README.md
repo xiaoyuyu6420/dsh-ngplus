@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-本源码版本 0.7.1：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+本源码版本 0.7.2：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.7.2 对比页加载状态分级：对比失败有明确提示和重试按钮，单侧加载失败保留另一侧读数并标出失败侧，0 轮分支提示「没有可对比的轮次」，重试不清空已选节点与盲选状态。
 
 0.7.1 快捷菜单新增「导出会话为 Markdown」：整段会话（问 + 答全文，不截断到 4000 字）一键下载成 `.md`，空会话有提示，超长会话带截断说明。
 
@@ -76,7 +78,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 
 ```sh
 # 推荐：从 Releases 下载与所需版本对应的 tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.1/dsh-ngplus-0.7.1.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.7.2/dsh-ngplus-0.7.2.tgz
 
 # GitHub 源码直装（跟随 main，非固定发布版）
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
@@ -139,7 +141,7 @@ dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 ## 测试
 
-0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 / 0.7.1 跑轻量门禁；0.7.0 三个宿主全量复跑：
+0.6.2 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）；0.6.3 / 0.6.4 / 0.7.1 跑轻量门禁；0.7.0、0.7.2 三个宿主全量复跑：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|
