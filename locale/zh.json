@@ -42,7 +42,7 @@
   "phrasePanel": "常用提示词",
   "phraseEdit": "编辑",
   "phraseSave": "保存",
-  "phraseEmpty": "暂无短语，点「编辑」添加",
+  "phraseEmpty": "暂无短语，点「新增」添加",
   "phraseHint": "每行一条短语",
   "phraseExport": "导出片段",
   "phraseImport": "导入片段",
@@ -254,5 +254,16 @@
   "favoriteClickHint": "点一下填入当前输入框",
   "favSearchPlaceholder": "搜索标题、摘要、会话 id…",
   "favNoMatch": "没有匹配的收藏。",
-  "phraseTitleHint": "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字"
+  "phraseTitleHint": "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
+  "phraseSearchPlaceholder": "搜索标题、正文、标签…",
+  "phraseNoMatch": "没有匹配的提示词。",
+  "phraseAdd": "新增",
+  "phraseTitleLabel": "标题",
+  "phraseTextLabel": "内容",
+  "phraseTagLabel": "标签（逗号分隔）",
+  "phraseTagPlaceholder": "如：写作、润色、代码",
+  "phraseRemove": "删除这条提示词",
+  "phraseAddDup": "这条提示词已经存在。",
+  "phraseAddLimit": "已达 50 条上限，先删几条再新增。",
+  "phraseTagAll": "全部"
 }
