@@ -1849,6 +1849,10 @@ window.__ModuleLoader__.load({
       const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); setActionIo(null); setActionImportDraft(""); setActionNote(null); setHistoryQuery(""); setHistoryIo(null); setHistoryNote(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
+      const kbdFocusRef = useRef(null);
+      // document 级监听闭包按 [open, view] 重建；这里再存一份最新状态，避免闭包读到过期的 close / view
+      const stateRef = useRef({ close, view });
+      stateRef.current = { close, view };
       useEffect(() => {
         if (!open) return;
         const onDown = (e) => {
@@ -1857,6 +1861,56 @@ window.__ModuleLoader__.load({
         document.addEventListener("pointerdown", onDown, true);
         return () => document.removeEventListener("pointerdown", onDown, true);
       }, [open]);
+      // 0.8.0：快捷菜单键盘导航。监听挂在 document，关闭 / 卸载 / 切视图时移除；
+      // 每次按键都从当前可见菜单重新收集可操作按钮，不缓存失效索引。
+      useEffect(() => {
+        if (!open) return;
+        const ARROW = "Arrow";
+        const KBD_DOWN = ARROW + "Down";
+        const KBD_UP = ARROW + "Up";
+        const onKey = (e) => {
+          const root = rootRef.current;
+          if (!root) return;
+          const menu = root.querySelector(".ngp-menu");
+          if (!menu) return;
+          const target = e.target;
+          const tag = String(target?.tagName ?? "").toUpperCase();
+          const inField = tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable === true;
+          if (e.isComposing) return;
+          if (e.key === "Escape") {
+            // 输入框内 Esc 只让输入框失焦，不关闭菜单；菜单内其它位置 Esc 关闭
+            if (inField) {
+              if (typeof target.blur === "function") target.blur();
+              return;
+            }
+            stateRef.current.close();
+            return;
+          }
+          if (inField) return; // 输入框内方向键 / Home / End 保留原生文本光标行为
+          const actionable = [...menu.querySelectorAll("button")].filter((el) => !el.disabled);
+          if (actionable.length === 0) return;
+          const active = document.activeElement;
+          const activeIndex = active ? actionable.indexOf(active) : -1;
+          let next = -1;
+          if (e.key === KBD_DOWN) next = activeIndex === -1 ? 0 : (activeIndex + 1) % actionable.length;
+          else if (e.key === KBD_UP) next = activeIndex === -1 ? actionable.length - 1 : (activeIndex - 1 + actionable.length) % actionable.length;
+          else if (e.key === "Home") next = 0;
+          else if (e.key === "End") next = actionable.length - 1;
+          else return;
+          e.preventDefault();
+          const el = actionable[next];
+          const prev = kbdFocusRef.current;
+          if (prev && prev !== el && typeof prev.classList?.remove === "function") prev.classList.remove("ngp-kbd-focus");
+          if (typeof el.focus === "function") el.focus();
+          if (typeof el.classList?.add === "function") el.classList.add("ngp-kbd-focus");
+          kbdFocusRef.current = el;
+        };
+        document.addEventListener("keydown", onKey);
+        return () => {
+          document.removeEventListener("keydown", onKey);
+          kbdFocusRef.current = null;
+        };
+      }, [open, view]);
       const openView = (v) => {
         if (v === "history") { setItems([]); setHistoryStatus("loading"); }
         if (v === "stars") { setStars(loadStars(sessionId)); setFavs(loadFavorites()); setFavQuery(""); }
@@ -3645,7 +3699,9 @@ window.__ModuleLoader__.load({
             ".ngp-chip-row{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px}",
             ".ngp-chip{display:inline-flex;align-items:center;border:1px solid var(--ngp-border);background:transparent;color:var(--ngp-txt-2);padding:3px 9px;border-radius:var(--ngp-radius-sm);font:inherit;font-size:var(--ngp-fs-xs);line-height:1;cursor:pointer;white-space:nowrap}",
             ".ngp-chip:hover{background:var(--ngp-hover);color:var(--ngp-txt-1)}",
+            ".ngp-chip:focus-visible{outline:2px solid var(--ngp-accent);outline-offset:1px}",
             ".ngp-chip--active{background:var(--ngp-txt-1);border-color:var(--ngp-txt-1);color:var(--ngp-surface-1)}",
+            ".ngp-kbd-focus{outline:2px solid var(--ngp-accent);outline-offset:-1px;background:var(--ngp-hover)}",
             ".ngp-form-label{display:block;padding:6px 0 2px;font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}",
             ".ngp-lin-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid var(--ngp-border)}",
             ".ngp-lin-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600;color:var(--ngp-txt-1)}",
