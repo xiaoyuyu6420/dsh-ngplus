@@ -134,6 +134,11 @@ window.__ModuleLoader__.load({
       historyEmpty: "暂无历史",
       historyLoading: "正在读取输入历史…",
       historyUnavailable: "暂时无法读取历史，请重试",
+      historySearchPlaceholder: "搜索输入内容…",
+      historyCountHint: "共 {count} 条 · 当前显示 {shown} 条",
+      historyNoMatch: "没有匹配的输入历史。",
+      historyExport: "导出历史",
+      historyExportHint: "下面是当前历史输入的 JSON，可手动复制，或点「复制」",
       phrasePanel: "常用提示词",
       phraseEdit: "编辑",
       phraseSave: "保存",
@@ -454,6 +459,11 @@ window.__ModuleLoader__.load({
       historyEmpty: "No history",
       historyLoading: "Loading input history…",
       historyUnavailable: "History unavailable; please retry",
+      historySearchPlaceholder: "Search input text…",
+      historyCountHint: "{count} total · {shown} shown",
+      historyNoMatch: "No matching history entries.",
+      historyExport: "Export history",
+      historyExportHint: "JSON for the current history below; copy it manually or hit Copy",
       phrasePanel: "Saved prompts",
       phraseEdit: "Edit",
       phraseSave: "Save",
@@ -1043,6 +1053,7 @@ window.__ModuleLoader__.load({
     const QUICK_ACTIONS_LIMIT = 20;
     const QUICK_ACTION_NAME_MAX = 40;
     const QUICK_ACTION_TEXT_MAX = 4000;
+    const HISTORY_EXPORT_LIMIT = 200;
     const PHRASES_V2_KEY = "dsh-ngplus.phrases.v1";
     function loadFavorites() {
       const arr = readStore(FAVORITES_KEY, []);
@@ -1804,6 +1815,9 @@ window.__ModuleLoader__.load({
       const [favs, setFavs] = useState(loadFavorites);
       const [items, setItems] = useState([]);
       const [historyStatus, setHistoryStatus] = useState("idle");
+      const [historyQuery, setHistoryQuery] = useState("");
+      const [historyIo, setHistoryIo] = useState(null);
+      const [historyNote, setHistoryNote] = useState(null);
       const [stars, setStars] = useState(() => loadStars(sessionId));
       const [busy, setBusy] = useState(false);
       const [failed, setFailed] = useState(false);
@@ -1832,7 +1846,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); setActionIo(null); setActionImportDraft(""); setActionNote(null); };
+      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); setActionIo(null); setActionImportDraft(""); setActionNote(null); setHistoryQuery(""); setHistoryIo(null); setHistoryNote(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       useEffect(() => {
@@ -1860,6 +1874,9 @@ window.__ModuleLoader__.load({
         setFavIo(null);
         setFavImportDraft("");
         setFavNote(null);
+        setHistoryQuery("");
+        setHistoryIo(null);
+        setHistoryNote(null);
         setView(v);
       };
       const insert = (text) => { void setDraftOn(ctx, sessionId, text); close(); };
@@ -1940,6 +1957,11 @@ window.__ModuleLoader__.load({
           || (p.tags ?? []).some((tg) => tg.toLowerCase().includes(phraseQueryLc));
       });
       const phraseAllTags = [...new Set(phrases.flatMap((p) => p.tags ?? []))].sort();
+      // 0.7.8：历史输入按正文大小写不敏感过滤；清空恢复全部。
+      const historyQueryLc = historyQuery.trim().toLowerCase();
+      const visibleHistory = historyQueryLc === ""
+        ? items
+        : items.filter((p) => String(p ?? "").toLowerCase().includes(historyQueryLc));
       const phraseExportJson = () => JSON.stringify(phrases.map((p) => {
         const entry = { title: p.title, text: p.text };
         if (p.tags.length > 0) entry.tags = p.tags;
@@ -2015,6 +2037,14 @@ window.__ModuleLoader__.load({
       const onCopyActionExport = async () => {
         const ok = await runGuarded(() => copyText(actionExportJson()));
         setActionNote(ok.ok && ok.value === true
+          ? { tone: "info", text: t("copyDone") }
+          : { tone: "error", text: t("copyFailed") });
+      };
+      // 0.7.8：历史导出只读 JSON 字符串数组，按展示顺序（最新在前），最多 200 条。
+      const historyExportJson = () => JSON.stringify(items.slice().reverse().slice(0, HISTORY_EXPORT_LIMIT), null, 2);
+      const onCopyHistoryExport = async () => {
+        const ok = await runGuarded(() => copyText(historyExportJson()));
+        setHistoryNote(ok.ok && ok.value === true
           ? { tone: "info", text: t("copyDone") }
           : { tone: "error", text: t("copyFailed") });
       };
@@ -2204,9 +2234,26 @@ window.__ModuleLoader__.load({
                       menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
                       historyStatus === "loading" || historyStatus === "error"
                         ? h("div", { className: "ngp-menu-empty", role: "status" }, t(historyStatus === "loading" ? "historyLoading" : "historyUnavailable"))
-                        : items.length === 0
-                        ? h("div", { className: "ngp-menu-empty" }, t("historyEmpty"))
-                        : items.slice().reverse().map((p, i) => h("button", { key: `${i}-${p.slice(0, 20)}`, type: "button", className: "ngp-row", onClick: () => insert(p) }, h("span", { className: "ngp-row__label" }, p))))
+                        : historyIo === "export"
+                          ? h("div", { className: "ngp-menu__body" },
+                              menuRow(t("quickBack"), () => { setHistoryIo(null); setHistoryNote(null); }, { icon: ChevronLeftIcon, chevron: false }),
+                              h("div", { className: "ngp-note" }, t("historyExportHint")),
+                              h("textarea", { className: "ngp-input ngp-input--area", rows: 8, readOnly: true, value: historyExportJson() }),
+                              historyNote !== null ? h("div", { className: historyNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, historyNote.text) : null,
+                              h("div", { className: "ngp-foot" },
+                                h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", onClick: () => void onCopyHistoryExport() }, t("phraseCopy")),
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setHistoryIo(null); setHistoryNote(null); } }, t("cancel"))))
+                          : h("div", null,
+                              items.length > 0 ? h("input", { type: "search", className: "ngp-input", value: historyQuery, placeholder: t("historySearchPlaceholder"), "aria-label": t("historySearchPlaceholder"), onChange: (e) => setHistoryQuery(e.target.value) }) : null,
+                              items.length === 0
+                                ? h("div", { className: "ngp-menu-empty" }, t("historyEmpty"))
+                                : h("div", null,
+                                    h("div", { className: "ngp-row__hint" }, t("historyCountHint", { count: items.length, shown: visibleHistory.length })),
+                                    visibleHistory.length === 0
+                                      ? h("div", { className: "ngp-menu-empty" }, t("historyNoMatch"))
+                                      : visibleHistory.slice().reverse().map((p, i) => h("button", { key: `${i}-${String(p).slice(0, 20)}`, type: "button", className: "ngp-row", onClick: () => insert(p) }, h("span", { className: "ngp-row__label" }, p)))),
+                              h("div", { className: "ngp-foot ngp-foot--spaced" },
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setHistoryIo("export"); setHistoryNote(null); } }, t("historyExport")))))
                   : h("div", { className: "ngp-menu__body" },
                       menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
                       stars.length === 0
