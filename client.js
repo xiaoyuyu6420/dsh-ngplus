@@ -916,11 +916,18 @@ window.__ModuleLoader__.load({
     const CMP_REPORT_SIDE_LIMIT = 20_000; // 每侧内容总长封顶
     const CMP_REPORT_SEG_LIMIT = 4_000; // 单段问 / 答封顶
 
+    // 0.7.7：会话 id 统一短形。真实宿主会话 id 常以 `session-` / `demo-` 开头，
+    // 直接 slice(0,8) 会截成 `session-` / `demo-717`，两条分支在收藏行、治理行、
+    // 图谱节点、对比标签上互相撞名。统一先去前导 `session-`/`demo-` 前缀，再取前 8 位。
+    // 非字符串 / 空串返回 ""；去前缀后为空则退回原串前 8 位。
+    function shortSid(id) {
+      if (typeof id !== "string" || id === "") return "";
+      const stripped = id.replace(/^(?:session|demo)-/, "");
+      const base = stripped === "" ? id : stripped;
+      return base.slice(0, 8);
+    }
     function cmpReportShortId(id) {
-      let s = typeof id === "string" ? id : "";
-      // 0.7.5 走查修复：会话 id 常以 session- / demo- 开头，直接取前 8 位会得到 "session-"，两条分支无法区分
-      s = s.replace(/^(?:session|demo)-/, "") || s;
-      return s.slice(0, 8) || "—";
+      return shortSid(id) || "—";
     }
     function cmpReportSeg(text) {
       const raw = typeof text === "string" ? text : "";
@@ -1916,9 +1923,11 @@ window.__ModuleLoader__.load({
       // 0.6.4：跨会话收藏按标题/摘要/会话 id（含短 id）大小写不敏感过滤
       const favQueryLc = favQuery.trim().toLowerCase();
       const visibleFavs = favQueryLc === "" ? favs : favs.filter((fav) => {
-        const sid = fav.sessionId.toLowerCase();
+        const sid = String(fav.sessionId ?? "").toLowerCase();
+        const deprefixedShort = shortSid(fav.sessionId).toLowerCase();
         return fav.text.toLowerCase().includes(favQueryLc)
           || sid.includes(favQueryLc)
+          || deprefixedShort.includes(favQueryLc)
           || sid.slice(0, 8).includes(favQueryLc);
       });
       // 0.7.3：标题 / 正文 / 标签大小写不敏感过滤；标签 chips 单选，与搜索组合生效。
@@ -2238,7 +2247,7 @@ window.__ModuleLoader__.load({
                                         onClick: () => insert(fav.text)
                                       },
                                         h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
-                                        h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${fav.sessionId.slice(0, 8)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
+                                        h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${shortSid(fav.sessionId)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
                                       h("button", {
                                         type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("favoriteRemove"), "aria-label": t("favoriteRemove"),
                                         onClick: () => { removeFavorite(fav.sessionId, fav.turn); setFavs(loadFavorites()); }
@@ -2756,9 +2765,9 @@ window.__ModuleLoader__.load({
                   ? h("div", { className: "ngp-menu-empty" }, query !== "" ? T("govNoMatch") : T("govEmpty"))
                   : items.map((item) => {
                       const confirming = confirmDel === item.sessionId;
-                      const meta = [`#${String(item.sessionId).slice(0, 8)}`];
+                      const meta = [`#${shortSid(item.sessionId)}`];
                       if (typeof item.createdAt === "number") meta.push(fmtTime(item.createdAt));
-                      if (typeof item.edge?.parentId === "string") meta.push(T("govParent", { id: `#${item.edge.parentId.slice(0, 8)}` }));
+                      if (typeof item.edge?.parentId === "string") meta.push(T("govParent", { id: `#${shortSid(item.edge.parentId)}` }));
                       if (item.children > 0) meta.push(T("govChildren", { count: item.children }));
                       if (item.exists !== true) meta.push(T("lineageMissing"));
                       return h("div", { key: item.sessionId, className: "ngp-gov-row" },
@@ -2789,7 +2798,7 @@ window.__ModuleLoader__.load({
           ? h("div", { className: "ngp-menu-empty" }, T("govRecycleEmpty"))
           : h("div", { className: "ngp-gov-list" }, recItems.map((item) => {
               const confirming = confirmPurge === item.recycleId;
-              const meta = [`#${String(item.sessionId).slice(0, 8)}`];
+              const meta = [`#${shortSid(item.sessionId)}`];
               if (typeof item.deletedAt === "number") meta.push(fmtTime(item.deletedAt));
               if (typeof item.expiresAt === "number" && item.expiresAt > 0) meta.push(T("govExpires", { date: fmtTime(item.expiresAt) }));
               if (item.hasArtifact !== true) meta.push(T("govRecycleNoArtifact"));
@@ -3078,7 +3087,7 @@ window.__ModuleLoader__.load({
       };
       const metaOf = (node) => {
         const row = safeCompute(undefined, () => ctx.sessions.list.getSnapshot().byId[node.id]);
-        const parts = [`#${String(node.id).slice(0, 8)}`];
+        const parts = [`#${shortSid(node.id)}`];
         if (Number.isInteger(node.atSeq)) parts.push(T("lineageForkAt", { seq: node.atSeq }));
         if (node.exists === false) parts.push(T("lineageMissing"));
         else if (row?.running === true) parts.push(T("lineageRunning"));
@@ -3154,7 +3163,7 @@ window.__ModuleLoader__.load({
         }));
       })();
 
-      const shortId = (id) => `#${String(id).slice(0, 8)}`;
+      const shortId = (id) => `#${shortSid(id)}`;
       const nodeLabel = (id) => {
         const node = byId.get(id);
         if (node !== undefined) return labelOf(node);
@@ -3378,6 +3387,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ["slots", "sessions", "workspaces", "uiWorkspace", "locale"],
       buildCompareReport,
+      shortSid,
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), "dsh-ngplus: locale");
 
