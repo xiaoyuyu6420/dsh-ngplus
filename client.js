@@ -203,6 +203,10 @@ window.__ModuleLoader__.load({
       phraseAddDup: "这条提示词已经存在。",
       phraseAddLimit: "已达 50 条上限，先删几条再新增。",
       phraseTagAll: "全部",
+      phraseSortLabel: "排序",
+      phraseSortDefault: "默认",
+      phraseSortRecent: "最近使用",
+      phraseSortMost: "最常用",
       phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
       exportSession: "导出会话为 Markdown",
@@ -528,6 +532,10 @@ window.__ModuleLoader__.load({
       phraseAddDup: "This prompt already exists.",
       phraseAddLimit: "The 50-prompt limit is reached — remove some first.",
       phraseTagAll: "All",
+      phraseSortLabel: "Sort",
+      phraseSortDefault: "Default",
+      phraseSortRecent: "Recent",
+      phraseSortMost: "Most used",
       phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
       exportSession: "Export session as Markdown",
@@ -1055,6 +1063,35 @@ window.__ModuleLoader__.load({
     const QUICK_ACTION_TEXT_MAX = 4000;
     const HISTORY_EXPORT_LIMIT = 200;
     const PHRASES_V2_KEY = "dsh-ngplus.phrases.v1";
+    // 0.8.1：片段使用统计（最近使用 / 最常用排序）。独立于 phrases.v1，不迁移、不改片段结构。
+    const PHRASE_STATS_KEY = "dsh-ngplus.phraseStats.v1";
+    const PHRASE_STATS_LIMIT = 200;
+    const phraseStatKey = (title, text) => `${String(title ?? "")}\u0000${String(text ?? "")}`;
+    function loadPhraseStats() {
+      const raw = readStore(PHRASE_STATS_KEY, null);
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+      const out = {};
+      for (const [key, entry] of Object.entries(raw)) {
+        if (entry === null || typeof entry !== "object") continue;
+        const count = Number.isInteger(entry.count) && entry.count > 0 ? entry.count : 0;
+        const lastUsedAt = typeof entry.lastUsedAt === "number" && Number.isFinite(entry.lastUsedAt) ? entry.lastUsedAt : 0;
+        if (count === 0) continue;
+        out[key] = { count, lastUsedAt };
+      }
+      return out;
+    }
+    function capPhraseStats(stats) {
+      const keys = Object.keys(stats);
+      if (keys.length <= PHRASE_STATS_LIMIT) return stats;
+      const oldest = keys.slice().sort((a, b) => (stats[a].lastUsedAt ?? 0) - (stats[b].lastUsedAt ?? 0));
+      const keep = new Set(oldest.slice(keys.length - PHRASE_STATS_LIMIT));
+      const next = {};
+      for (const key of keys) if (keep.has(key)) next[key] = stats[key];
+      return next;
+    }
+    function persistPhraseStats(stats) {
+      writeStore(PHRASE_STATS_KEY, capPhraseStats(stats));
+    }
     function loadFavorites() {
       const arr = readStore(FAVORITES_KEY, []);
       if (!Array.isArray(arr)) return [];
@@ -1806,6 +1843,8 @@ window.__ModuleLoader__.load({
       const [phraseTag, setPhraseTag] = useState("");
       const [phraseForm, setPhraseForm] = useState(null);
       const [phrases, setPhrases] = useState(loadPhrases);
+      const [phraseStats, setPhraseStats] = useState(loadPhraseStats);
+      const [phraseSort, setPhraseSort] = useState("default");
       const [actions, setActions] = useState(loadQuickActions);
       const [actionEditing, setActionEditing] = useState(false);
       const [actionDraft, setActionDraft] = useState("");
@@ -1946,6 +1985,8 @@ window.__ModuleLoader__.load({
         const tags = cleanPhraseTags(phraseForm.tags);
         const entry = { title, text, tags };
         if (phraseForm.index !== null) {
+          const old = phrases[phraseForm.index];
+          if (old && (old.title !== title || old.text !== text)) dropPhraseStat(old);
           const next = phrases.slice();
           next[phraseForm.index] = entry;
           savePhraseObjects(next);
@@ -1961,11 +2002,30 @@ window.__ModuleLoader__.load({
         }
         setPhraseForm(null);
       };
+      // 点主行填入时记一次使用：count+1、lastUsedAt 记当前时间；损坏 / 超限由存储层兜底。
+      const touchPhrase = (p) => {
+        const key = phraseStatKey(p.title, p.text);
+        const prev = phraseStats[key];
+        const count = (prev && Number.isInteger(prev.count) ? prev.count : 0) + 1;
+        const capped = capPhraseStats({ ...phraseStats, [key]: { count, lastUsedAt: Date.now() } });
+        persistPhraseStats(capped);
+        setPhraseStats(capped);
+      };
+      const dropPhraseStat = (p) => {
+        const key = phraseStatKey(p.title, p.text);
+        if (!(key in phraseStats)) return;
+        const next = { ...phraseStats };
+        delete next[key];
+        persistPhraseStats(next);
+        setPhraseStats(next);
+      };
       const removePhrase = (i) => {
+        const removed = phrases[i];
         const next = phrases.slice();
         next.splice(i, 1);
         savePhraseObjects(next);
         setPhrases(next);
+        if (removed) dropPhraseStat(removed);
       };
       const saveActions = () => {
         const next = actionDraft.split("\n").map((line) => {
@@ -2011,6 +2071,24 @@ window.__ModuleLoader__.load({
           || (p.tags ?? []).some((tg) => tg.toLowerCase().includes(phraseQueryLc));
       });
       const phraseAllTags = [...new Set(phrases.flatMap((p) => p.tags ?? []))].sort();
+      // 0.8.1：排序在搜索 / 标签过滤之后生效；默认保持原顺序，最近使用按 lastUsedAt 降序，
+      // 最常用按 count 降序；无统计记录的排后，同分 / 同时间按原顺序稳定排列。
+      const phraseStatOf = (p) => phraseStats[phraseStatKey(p.title, p.text)];
+      const visibleSortedPhrases = (() => {
+        if (phraseSort === "recent") {
+          return visiblePhrases
+            .map((p, idx) => ({ p, idx, at: phraseStatOf(p)?.lastUsedAt ?? -1 }))
+            .sort((a, b) => (b.at - a.at) || (a.idx - b.idx))
+            .map((x) => x.p);
+        }
+        if (phraseSort === "most") {
+          return visiblePhrases
+            .map((p, idx) => ({ p, idx, count: phraseStatOf(p)?.count ?? 0 }))
+            .sort((a, b) => (b.count - a.count) || (a.idx - b.idx))
+            .map((x) => x.p);
+        }
+        return visiblePhrases;
+      })();
       // 0.7.8：历史输入按正文大小写不敏感过滤；清空恢复全部。
       const historyQueryLc = historyQuery.trim().toLowerCase();
       const visibleHistory = historyQueryLc === ""
@@ -2231,13 +2309,17 @@ window.__ModuleLoader__.load({
                               phraseAllTags.length > 0 ? h("div", { className: "ngp-chip-row" },
                                 h("button", { type: "button", className: `ngp-chip${phraseTag === "" ? " ngp-chip--active" : ""}`, onClick: () => setPhraseTag("") }, t("phraseTagAll")),
                                 ...phraseAllTags.map((tag) => h("button", { type: "button", className: `ngp-chip${phraseTag === tag ? " ngp-chip--active" : ""}`, onClick: () => setPhraseTag(tag) }, tag))) : null,
+                              h("div", { className: "ngp-chip-row" },
+                                h("span", { className: "ngp-row__hint" }, t("phraseSortLabel")),
+                                ...[["default", "phraseSortDefault"], ["recent", "phraseSortRecent"], ["most", "phraseSortMost"]].map(([mode, key]) =>
+                                  h("button", { type: "button", className: `ngp-chip${phraseSort === mode ? " ngp-chip--active" : ""}`, onClick: () => setPhraseSort(mode) }, t(key)))),
                               visiblePhrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, phrases.length === 0 ? t("phraseEmpty") : t("phraseNoMatch")) : null,
-                              visiblePhrases.map((p, i) => h("div", { key: `${p.title}-${p.text.slice(0, 12)}`, className: "ngp-fav" },
-                                h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => insert(p.text) },
+                              visibleSortedPhrases.map((p, i) => h("div", { key: `${p.title}-${p.text.slice(0, 12)}`, className: "ngp-fav" },
+                                h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => { touchPhrase(p); insert(p.text); } },
                                   h("span", { className: "ngp-row__label" }, p.title),
                                   p.tags.length > 0 ? h("span", { className: "ngp-row__hint" }, p.tags.join("、")) : null),
-                                h("button", { type: "button", className: "ngp-tbtn", title: t("phraseEdit"), "aria-label": t("phraseEdit"), onClick: () => openEditPhrase(p, i) }, t("phraseEdit")),
-                                h("button", { type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("phraseRemove"), "aria-label": t("phraseRemove"), onClick: () => removePhrase(i) }, "×"))),
+                                h("button", { type: "button", className: "ngp-tbtn", title: t("phraseEdit"), "aria-label": t("phraseEdit"), onClick: () => openEditPhrase(p, phrases.indexOf(p)) }, t("phraseEdit")),
+                                h("button", { type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("phraseRemove"), "aria-label": t("phraseRemove"), onClick: () => removePhrase(phrases.indexOf(p)) }, "×"))),
                               phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
                               h("div", { className: "ngp-foot ngp-foot--spaced" },
                                 h("button", { type: "button", className: "ngp-tbtn", onClick: openAddPhrase }, t("phraseAdd")),
