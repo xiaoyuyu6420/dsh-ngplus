@@ -3,13 +3,13 @@
 二周目是从 dsh-rewind 0.3.9 引擎起步的新插件（合集方向，见 [ROADMAP.md](ROADMAP.md)）。
 旧插件 dsh-rewind / dsh-backup 保持独立，本仓库不覆盖它们。
 
-## 1. 渠道一览（0.6.3）
+## 1. 渠道一览（0.6.4）
 
 | 渠道 | 状态 | 怎么用 |
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出 `dsh-ngplus-0.6.1.tgz`（2,053,210 字节，资产 HTTP 200；CI 全绿含 Windows 真宿主；npm 因 NPM_TOKEN 缺失未发布）；v0.6.2 已产出 `dsh-ngplus-0.6.2.tgz`（2,054,377 字节，资产 HTTP 200）；v0.6.3 已产出 `dsh-ngplus-0.6.3.tgz`（2,054,800 字节，资产 HTTP 200） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200）；v0.6.1 已产出 `dsh-ngplus-0.6.1.tgz`（2,053,210 字节，资产 HTTP 200；CI 全绿含 Windows 真宿主；npm 因 NPM_TOKEN 缺失未发布）；v0.6.2 已产出 `dsh-ngplus-0.6.2.tgz`（2,054,377 字节，资产 HTTP 200）；v0.6.3 已产出 `dsh-ngplus-0.6.3.tgz`（2,054,800 字节，资产 HTTP 200）；v0.6.4 待发布 | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | 以 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 version` 实际返回为准 | 首次发布需要有权限的账号；自动发布使用本仓库的 `NPM_TOKEN`，未来可配置可信发布 |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
@@ -50,6 +50,15 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 5. 发布后核对 `npm view @xiaoyuyu6420/dsh-ngplus@0.6.1 dist.integrity` 与 GitHub tarball 的 SHA-512。配置可信发布（OIDC）需先确认包已在 npm 创建，后续单独验证配置。
 
 ## 4. 发版记录
+
+### 0.6.4（2027-01-01）
+
+快捷菜单搜索 / 片段导入导出 + 宿主 archiveVerify：
+- 收藏页搜索：按摘要、sessionId（含短 id）大小写不敏感过滤，无匹配空态；点击填入 / × 移除 / 去重不变。
+- 提示词片段库：导出为 `[{title,text}]` JSON（可复制），导入接受 JSON 数组或 `标题 | 内容` 文本行；trim、标题截 40 字、按 title+text 去重、上限 50、超出丢弃并提示；解析失败不写存储。新增 11 个文案键四处同步。
+- `check-client-static.mjs` 新增文案四处同步守护（client ZH/EN + 两个 locale JSON，字面量 T() 键必须存在；遗留 meta / mood.* 放行）。
+- 宿主 `archiveVerify`（可选 id）：校验 manifest / id / 条目路径 / 普通文件 / size / sha256，返回 `{id,ok,entries,issues,...}` 或 `{archives,ok,truncated}`；上限 500 存档 / 2000 条目 / 256MiB 单文件；单测 70→76；文档 `docs/host-archive-verify.md`、`docs/m0.6.4-quick-search-io.md`。
+- 轻量门禁：ZIP 27/27、host 76/76、doctor 14/14、client 静态 PASS、0.3.0-rc.5 契约 20/20。
 
 ### 0.6.3（2027-01-01）
 
