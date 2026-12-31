@@ -4,7 +4,9 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-0.5.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
+0.6.0 ships **conversation rewind + file restore + a Quick menu** (engine from [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9), **Archive** — local backups of sessions, settings and skills that you can verify, drill, and restore session by session — and the 0.3.0 additions: ZIP export/import for moving machines, a branch map and graph panel with archive governance, a diff preview before restoring files, per-turn readings, scheduled backups of NG+ own data, and an offline rescue script. Scope and roadmap live in [docs/PLAN.md](docs/PLAN.md).
+
+0.6.0 adds `scripts/doctor.mjs`, an offline health check: without starting DSH, it verifies that checkpoints' blobs exist and match their content hash, archive files are intact, and config/lineage parse. `--fix` only removes temp files and orphan blobs older than one hour; everything else is reported, not modified.
 
 0.5.0 upgrades the Quick menu: saved prompts support `title | text` editing (legacy prompts migrate automatically, list shows title and preview); starring a turn also saves that turn's answer text into "Favorites across sessions", visible from any session and one click inserts it into the composer; and custom quick actions (`name = text to send`, one per line) appear in the root menu and send on click.
 
@@ -46,7 +48,7 @@ For whole-machine migration that includes DSH sessions, settings and skills, [ds
 
 Relationship to the older plugins: [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) and [dsh-backup](https://github.com/xiaoyuyu6420/dsh-backup) stay independent and are not replaced or overwritten. NG+ archive is scoped to NG+ own data plus optional DSH sessions/settings/skills snapshots; keep dsh-backup for full-machine migration.
 
-Targets DSH 0.3.x, 0.4.0-rc.x and 0.4.1-alpha.1. All gates were re-run for 0.5.0 on DSH 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1, see Verification below. Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md), [0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md).
+Targets DSH 0.3.x, 0.4.0-rc.x and 0.4.1-alpha.1. All gates were re-run for 0.6.0 on DSH 0.3.0-rc.5, 0.4.0-rc.2 and 0.4.1-alpha.1, see Verification below. Contract re-audits after each host upgrade are in [docs/](docs/): [0.2.1-rc.2 → rc.5](docs/compat-rc5.md), [0.2.1-rc.5 → 0.2.2-rc.5](docs/compat-022.md), [0.2.2-rc.5 → 0.3.0-rc.2](docs/compat-030.md), [0.3.0-rc.5 → 0.4.0-rc.2](docs/compat-040.md), [0.4.0-rc.2 → 0.4.1-alpha.1](docs/compat-041.md).
 
 ## Screenshots
 
@@ -123,7 +125,7 @@ Release channels and their current status: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Verification
 
-0.5.0 re-ran every gate on DSH 0.3.0-rc.5 (macOS arm64 desktop), 0.4.0-rc.2 and 0.4.1-alpha.1 (npm CLI, isolated installs). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
+0.6.0 re-ran every gate on DSH 0.3.0-rc.5 (macOS arm64 desktop), 0.4.0-rc.2 and 0.4.1-alpha.1 (npm CLI, isolated installs). Host contract re-audit history is in [docs/](docs/) (compat-rc5 / compat-022 / compat-030 / compat-040).
 
 | Test | Command | Result |
 |---|---|---|
@@ -178,6 +180,7 @@ Where NG+ stands apart:
 - **Look before restoring**: the confirm bar shows "will restore N files, delete M", the file list and a line diff for text files; binaries and oversized files only report a size change.
 - **Turn readings**: per-turn input/output tokens, duration and changed files; no price table, no cost display, and "not reported" when the host/model gives no usage.
 - **Branch compare**: two branches from the same fork side by side, blind by default, reveal then adopt one and archive the other.
+- **Offline doctor**: `node scripts/doctor.mjs [--json] [--fix]`; read-only checks over checkpoints, blobs, archives and config. Exit code 0 healthy, 2 issues found.
 - **Quick upgrade**: titled prompt snippets, cross-session favorites (answer-text snapshots, one click to insert), and custom quick actions (one click to send).
 
 What NG+ does not claim: backups cover DSH sessions/settings/skills and NG+ own data, with no encryption, no cross-plugin archive compatibility (it does not read dsh-backup archives) and no whole-store rollback.

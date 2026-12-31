@@ -35,6 +35,9 @@ jobs:
       - name: Host unit tests
         run: node scripts/test-host.mjs --strict
 
+      - name: Doctor unit tests
+        run: node scripts/test-doctor.mjs
+
       - name: Client static guard
         run: node scripts/check-client-static.mjs --strict
 

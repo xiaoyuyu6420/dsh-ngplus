@@ -2,7 +2,9 @@
 
 DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周目」：回退不是改写这一轮，而是新开一轮——原来的会话完整保留在归档里，随时可以跳回去继续走旧存档。
 
-当前版本 0.5.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+当前版本 0.6.0：**会话回退 + 文件还原 + 快捷菜单**（引擎来自 [dsh-rewind](https://github.com/xiaoyuyu6420/dsh-rewind) 0.3.9）、**存档**（会话 / 设置 / 技能的本地备份，可校验、可演练、可按条找回会话），以及 0.3 这一轮的收尾功能：换机导出导入、分叉图谱与归档治理、回退前 diff 预览、轮次读数、定时备份和离线 rescue 脚本。路线图和边界见 [docs/PLAN.md](docs/PLAN.md)。
+
+0.6.0 新增离线体检脚本 `scripts/doctor.mjs`：不开 DSH 就能检查检查点引用的 blob 是否齐全、内容 hash 是否对得上、存档文件是否被改、配置和图谱能否解析；`--fix` 只清临时文件和超过 1 小时的孤儿 blob，其余问题只报告不擅自修。
 
 0.5.0 升级快捷菜单：提示词片段库支持「标题 | 内容」编辑（旧片段自动迁移，列表显示标题与摘要）；点收藏（★）时把这一轮的回答文本一并存进「跨会话收藏」，在任意会话的快捷菜单里都能看到其他会话的收藏并一键填入输入框；新增「自定义快捷动作」，每行 `名称 = 要发送的内容`，在根菜单点一下直接发送。
 
@@ -65,7 +67,7 @@ DSH（DeepSeek Harness）的时光机插件。名字取自游戏里的「二周�
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.5.0/dsh-ngplus-0.5.0.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.6.0/dsh-ngplus-0.6.0.tgz
 ```
 
 桌面端：设置 → 插件 → 添加插件，填仓库地址或 tarball 本地路径，装完完全退出再打开。
@@ -98,6 +100,7 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 - **回退前先看**：确认条给出「将还原 N 个文件，删除 M 个」、逐文件清单和文本文件的逐行 diff；二进制和超大文件只报大小变化。
 - **轮次读数**：逐轮 token 输入/输出、耗时、改动文件，不引入价表、不显示花费，模型没上报就写「未上报」。
 - **分支对比择优**：同一分叉点的两条分支并排看逐轮问答，默认盲选、揭晓后再采用一条，另一条归档。
+- **离线体检（doctor）**：`node scripts/doctor.mjs [--json] [--fix]`，只读检查检查点 / blob / 存档 / 配置，退出码 0 健康、2 有问题。
 - **快捷升级**：带标题的提示词片段、跨会话收藏（回答文本快照，一键填入输入框）、自定义快捷动作（点一下直接发送）。
 
 不夸大的部分：备份只覆盖 DSH 的会话/设置/技能与二周目自有数据，不加密、不承诺跨插件归档互通（不读 dsh-backup 的归档），也不承诺整库回滚。
@@ -120,7 +123,7 @@ dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases
 
 ## 测试
 
-0.5.0 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
+0.6.0 在三个宿主上重跑全部门禁（0.3.0-rc.5 / 0.4.0-rc.2 / 0.4.1-alpha.1）：
 
 | 门禁 | 0.3.0-rc.5 | 0.4.0-rc.2（0.4.1-alpha.1 同） |
 |---|---|---|
