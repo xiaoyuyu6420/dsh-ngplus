@@ -1,6 +1,6 @@
 {
   "name": "@xiaoyuyu6420/dsh-ngplus",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "二周目 NG+：DSH 会话和工作区的时光机。按轮回退、分支对比、存档与救援。 Time machine for DSH sessions and workspaces.",
   "type": "module",
   "main": "./index.js",
