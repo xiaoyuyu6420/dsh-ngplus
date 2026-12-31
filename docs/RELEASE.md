@@ -9,7 +9,7 @@
 |---|---|---|
 | **GitHub 仓库** | ✅ 已建仓，main 自动发布 | `https://github.com/xiaoyuyu6420/dsh-ngplus` |
 | **GitHub 安装** | ✅ 实测可用 | `dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus` |
-| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 待发布 | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
+| **GitHub Release tarball** | ✅ v0.4.0 已产出 `dsh-ngplus-0.4.0.tgz`（v0.3.x 同仓库历史）；v0.5.0 已产出 `dsh-ngplus-0.5.0.tgz`（2,042,983 字节，资产 HTTP 200）；v0.6.0 已产出 `dsh-ngplus-0.6.0.tgz`（2,046,396 字节，资产 HTTP 200） | `.github/workflows/release.yml`（门禁 → `npm pack` → `gh release create`） |
 | **npm** | ⛔ 未发布，等命名/方向最终确认 | 需要本仓库 `NPM_TOKEN` secret；有效 token 在用户手里（dsh-backup 仓库那份 12-07 更新过、12-29 验证有效） |
 | **插件市场** | 未投稿 | 0.2.0 起已有「回退 + 存档」两个模块，可以投 awesome-dsh-plugin / DSH Get；文案强调工具向，别被归到陪伴类 |
 
