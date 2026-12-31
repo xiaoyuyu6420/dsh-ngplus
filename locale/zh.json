@@ -44,6 +44,15 @@
   "phraseSave": "保存",
   "phraseEmpty": "暂无短语，点「编辑」添加",
   "phraseHint": "每行一条短语",
+  "phraseExport": "导出片段",
+  "phraseImport": "导入片段",
+  "phraseCopy": "复制",
+  "phraseExportHint": "下面是当前片段的 JSON，可手动复制，或点「复制」",
+  "phraseImportHint": "粘贴 JSON 数组，或每行一条：标题 | 内容",
+  "phraseImportEmpty": "先粘贴要导入的内容。",
+  "phraseImportBadJson": "内容既不是 JSON 数组，也没法按纯文本解析。",
+  "phraseImportNoValid": "没有可导入的有效条目。",
+  "phraseImportDone": "已导入 {added} 条；跳过重复 {dups} 条，超出上限丢弃 {dropped} 条。",
   "starred": "收藏的消息",
   "starredEmpty": "暂无收藏",
   "starTurn": "第 {turn} 轮",
@@ -231,5 +240,7 @@
   "favoriteItem": "{sid} · 第 {turn} 轮",
   "favoriteRemove": "移除收藏",
   "favoriteClickHint": "点一下填入当前输入框",
+  "favSearchPlaceholder": "搜索标题、摘要、会话 id…",
+  "favNoMatch": "没有匹配的收藏。",
   "phraseTitleHint": "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字"
 }
