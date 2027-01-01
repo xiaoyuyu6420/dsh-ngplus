@@ -26,3 +26,4 @@
 | 0.8.6 | v0.8.6 | 0d6a69f | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、全部 13 smoke 全过（compare-report 48/48）、0.3 契约 20/20；真机走查 docs/walkthrough-0.8.6.md（下载报告入库）；Release 资产 2,080,091 B HTTP 200 | 通过：逐轮元信息在真实报告落地，改动 0 文件段省略，盲选未揭晓仍禁用导出；无新增键四处同步不变 | 无用量/大数千分位仅 smoke；未跑三宿主全量 |
 | 0.8.7 | v0.8.7 | add1633 | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、全部 13 smoke 全过、0.3 契约 20/20；真机复验 docs/walkthrough-0.8.7.md；Release 资产 2,080,190 B HTTP 200 | 通过：无匹配仅 1 个清空按钮（原 2 个），有匹配时行内清空按钮仍在；文案四处不变 | 仅修复 UI 冗余，无新功能；未跑三宿主全量 |
 | 0.8.8 | v0.8.8 | 8dee55b | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、14 个 smoke 全过（favorites-io 55/55）、全量三宿主：契约 20/20×3、e2e-host 21/21×3、e2e-turn 48/48 & 46/46×2、e2e-archive 53/53×3；真机走查 docs/walkthrough-0.8.8.md；Release 资产 2,080,451 B HTTP 200 | 通过：纯文本导入剥离 4 类前缀、空行跳过、无空格不剥、JSON 路径不动 | 全角前缀/task list `- [ ]`/引用块未支持；未跑真机外的额外边界 |
+| 0.8.9 | v0.8.9 | pending | pending | pending | pending |

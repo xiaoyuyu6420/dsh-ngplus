@@ -4,7 +4,9 @@ English | [中文](README.md)
 
 A time-machine plugin for DeepSeek Harness (DSH). The name is from New Game+ in games: rewinding does not rewrite this run, it starts a new one — the original session stays intact in the archive and you can go back to the old save any time.
 
-This source version is 0.8.8. It adds per-branch readings to the compare view; 0.6.1 hardened archive verification and path handling, fixed rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+This source version is 0.8.9. It adds per-branch readings to the compare view; 0.6.1 hardened archive verification and path handling, fixed rollback/branch graph overlays and branch adoption order, and yields to active Rewind only within the current profile. Git auto-commit is off by default.
+
+0.8.9 shows per-phrase usage count ("Used N×") on each prompt phrase row that has been used at least once.
 
 0.8.8 strips Markdown list bullets (`- `, `* `, `+ `, `• `, `1. ` …) on plain-text favorites import; prefixes without whitespace and JSON imports are untouched.
 
@@ -134,18 +136,18 @@ Since 0.3.5 the button row is part of the official assistant action row (host sl
 
 ## Install
 
-Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.8.8 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
+Choose a published release and download its matching prebuilt `.tgz` from [GitHub Releases](https://github.com/xiaoyuyu6420/dsh-ngplus/releases/latest). The 0.8.9 examples below require that release to exist. Use npm only when the requested version is visible in the [registry](https://www.npmjs.com/package/@xiaoyuyu6420/dsh-ngplus).
 
 ### Desktop: plugin manager
 
-In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.8.8.tgz`. Fully quit and restart DeepSeek Harness afterwards.
+In DSH Desktop, open Settings → Plugins → Add plugin and enter the GitHub URL `https://github.com/xiaoyuyu6420/dsh-ngplus`, or the local path of the downloaded `dsh-ngplus-0.8.9.tgz`. Fully quit and restart DeepSeek Harness afterwards.
 
 ### Command line / web profile
 
 ```bash
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus                  # tracks main
-dsh plugin --profile web add /abs/path/dsh-ngplus-0.8.8.tgz                   # pinned version
-# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.8.8
+dsh plugin --profile web add /abs/path/dsh-ngplus-0.8.9.tgz                   # pinned version
+# once published: dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.8.9
 ```
 
 `install.sh` in this repository wraps those channels and finds the CLI bundled with the Desktop app on its own (override with `DSH_CLI=/path/to/dsh`):
