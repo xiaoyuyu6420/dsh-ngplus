@@ -9,6 +9,8 @@
  *   3) 逐条 trim、空条目丢弃；正文超长截断到 4000 字并计入 truncated
  *   3b) 0.8.8：纯文本行剥离 Markdown 列表前缀（- * + • / 1. 12) 等），JSON 路径不剥离；
  *       无空格不剥离、仅前缀行跳过、清洗后再去重 / 截断 / 计数
+ *   3c) 0.9.1：扩展剥离引用块 >（可多级）与任务复选框 [ ] / [x] / [X]；
+ *       顺序 引用块(循环) → 列表项(一次) → 复选框(一次)；复选框仅在已有引用块/列表前缀时剥离
  *   4) 按 sessionId + turn + text 去重合并，与现有收藏重复的跳过
  *   5) 上限沿用 100 条，超出丢弃并计入 dropped；存储不扩容
  *   6) 坏 JSON（对象但无 favorites 字段）、全无有效条目、空输入 → 不写入存储
@@ -432,6 +434,80 @@ tree = render();
 doneNote = textNodes(tree).find((c) => c.startsWith("favImportDone"));
 check("清洗后截断：truncated=1 added=1", doneNote === `favImportDone|${JSON.stringify({ added: 1, dups: 0, truncated: 1, dropped: 0 })}`, doneNote ?? "无提示");
 check("落盘正文截到 4000 字", readFavorites()[0].text.length === FAVORITE_TEXT_MAX, `len=${readFavorites()[0].text.length}`);
+
+// ============ 4c) 0.9.1：引用块 / 任务复选框前缀清洗 ============
+console.log("[smoke-favorites-io] 0.9.1 引用块与任务复选框清洗");
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+let areaC = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaC, [
+  "> - [x] 完成",
+  "- [ ] 待办",
+  "> 引用文字",
+  "> > 多级引用",
+  "> > - [X] 双级嵌套",
+  "- [X] 大写复选框",
+  "1. [ ] 编号任务",
+  "> [x] 引用后复选框",
+  "* [x] 星号任务",
+  "• [ ] 项目符号任务"
+].join("\n"));
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+doneNote = textNodes(tree).find((c) => c.startsWith("favImportDone"));
+check("引用块/复选框清洗：added=10", doneNote === `favImportDone|${JSON.stringify({ added: 10, dups: 0, truncated: 0, dropped: 0 })}`, doneNote ?? "无提示");
+const textsC = readFavorites().map((f) => f.text);
+check("`> - [x] 完成` → 完成", textsC.includes("完成"), JSON.stringify(textsC));
+check("`- [ ] 待办` → 待办", textsC.includes("待办"), JSON.stringify(textsC));
+check("`> 引用文字` → 引用文字", textsC.includes("引用文字"), JSON.stringify(textsC));
+check("`> > 多级引用` → 多级引用", textsC.includes("多级引用"), JSON.stringify(textsC));
+check("`> > - [X] 双级嵌套` → 双级嵌套", textsC.includes("双级嵌套"), JSON.stringify(textsC));
+check("`- [X] 大写复选框` → 大写复选框", textsC.includes("大写复选框"), JSON.stringify(textsC));
+check("`1. [ ] 编号任务` → 编号任务", textsC.includes("编号任务"), JSON.stringify(textsC));
+check("`> [x] 引用后复选框` → 引用后复选框", textsC.includes("引用后复选框"), JSON.stringify(textsC));
+check("`* [x] 星号任务` → 星号任务", textsC.includes("星号任务"), JSON.stringify(textsC));
+check("`• [ ] 项目符号任务` → 项目符号任务", textsC.includes("项目符号任务"), JSON.stringify(textsC));
+
+// 不剥离边界：无空格复选框 / 无空格引用 / 裸复选框 / 复选框无尾随正文
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaC = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaC, "- [x]foo\n>foo\n[ ] 裸复选框\n- [ ]");
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+const textsEdge = readFavorites().map((f) => f.text);
+check("`- [x]foo` 无空格复选框不剥离", textsEdge.includes("[x]foo"), JSON.stringify(textsEdge));
+check("`>foo` 无空格引用不剥离", textsEdge.includes(">foo"), JSON.stringify(textsEdge));
+check("裸 `[ ] 裸复选框` 无前缀不剥离", textsEdge.includes("[ ] 裸复选框"), JSON.stringify(textsEdge));
+check("`- [ ]` 无尾随正文保留 `[ ]`", textsEdge.includes("[ ]"), JSON.stringify(textsEdge));
+
+// JSON 路径：引用块 / 复选框开头正文不剥离
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaC = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaC, JSON.stringify([
+  { text: "> 引用" },
+  { text: "- [ ] 任务" },
+  { text: "> - [x] 嵌套" }
+]));
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+const textsJsonC = readFavorites().map((f) => f.text);
+check("JSON 路径 `> 引用` 不剥离", textsJsonC.includes("> 引用"), JSON.stringify(textsJsonC));
+check("JSON 路径 `- [ ] 任务` 不剥离", textsJsonC.includes("- [ ] 任务"), JSON.stringify(textsJsonC));
+check("JSON 路径 `> - [x] 嵌套` 不剥离", textsJsonC.includes("> - [x] 嵌套"), JSON.stringify(textsJsonC));
 
 // ============ 5) 超长正文截断 ============
 console.log("[smoke-favorites-io] 超长正文截断");
