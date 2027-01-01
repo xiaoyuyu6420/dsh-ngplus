@@ -333,6 +333,7 @@
   "favToPhrase": "Save as prompt",
   "favToPhraseDone": "Saved as a prompt.",
   "favToPhraseFallbackTitle": "Favorite prompt",
+  "favCopied": "Favorite message copied.",
   "phraseTagAll": "All",
   "phraseSortLabel": "Sort",
   "phraseSortDefault": "Default",

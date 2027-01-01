@@ -206,6 +206,7 @@ window.__ModuleLoader__.load({
       favToPhrase: "存为片段",
       favToPhraseDone: "已存为提示词片段。",
       favToPhraseFallbackTitle: "收藏片段",
+      favCopied: "收藏正文已复制。",
       phraseTagAll: "全部",
       phraseSortLabel: "排序",
       phraseSortDefault: "默认",
@@ -543,6 +544,7 @@ window.__ModuleLoader__.load({
       favToPhrase: "Save as prompt",
       favToPhraseDone: "Saved as a prompt.",
       favToPhraseFallbackTitle: "Favorite prompt",
+      favCopied: "Favorite message copied.",
       phraseTagAll: "All",
       phraseSortLabel: "Sort",
       phraseSortDefault: "Default",
@@ -2060,6 +2062,11 @@ window.__ModuleLoader__.load({
         setPhrases(merged);
         setFavNote({ tone: "info", text: t("favToPhraseDone") });
       };
+      // 0.8.5：收藏消息一键复制正文到剪贴板；只写剪贴板与面板 note，不关闭菜单、不填入输入框、不改收藏顺序 / 条数。
+      const onCopyFav = async (fav) => {
+        const ok = await runGuarded(() => copyText(typeof fav.text === "string" ? fav.text : ""));
+        setFavNote(ok.ok && ok.value === true ? { tone: "info", text: t("favCopied") } : { tone: "error", text: t("copyFailed") });
+      };
       const saveActions = () => {
         const next = actionDraft.split("\n").map((line) => {
           const raw = line.trim();
@@ -2474,6 +2481,11 @@ window.__ModuleLoader__.load({
                                       },
                                         h("span", { className: "ngp-row__icon" }, h(StarIcon, { filled: true })),
                                         h("span", { className: "ngp-row__label ngp-fav__label" }, `${t("favoriteItem", { sid: `#${shortSid(fav.sessionId)}`, turn: fav.turn })} · ${fav.text.slice(0, 36)}${fav.text.length > 36 ? "…" : ""}`)),
+                                      h("button", {
+                                        type: "button", className: "ngp-tbtn", "data-dsh-ngplus-fav-copy": "1",
+                                        title: t("phraseCopy"), "aria-label": t("phraseCopy"),
+                                        onClick: () => void onCopyFav(fav)
+                                      }, t("phraseCopy")),
                                       h("button", {
                                         type: "button", className: "ngp-tbtn ngp-fav__to-phrase", "data-dsh-ngplus-fav-to-phrase": "1",
                                         title: t("favToPhrase"), "aria-label": t("favToPhrase"),
