@@ -241,6 +241,10 @@ window.__ModuleLoader__.load({
       arcRefresh: "刷新",
       arcBusy: "处理中…",
       arcEmpty: "还没有存档。点「立即备份」把会话、设置和技能存一份。",
+      arcSearchPlaceholder: "搜索标题、编号…",
+      arcSearchCount: "显示 {shown} / 共 {total} 份存档",
+      arcSearchEmpty: "没有匹配的存档。",
+      arcSearchClear: "清空搜索",
       arcCreated: "已备份：{sessions} 个会话，{files} 个文件，{size}",
       arcCreatedPruned: "已备份：{sessions} 个会话，{files} 个文件，{size}；并按保留份数清理了 {pruned} 份旧存档",
       arcVerify: "校验",
@@ -574,6 +578,10 @@ window.__ModuleLoader__.load({
       arcRefresh: "Refresh",
       arcBusy: "Working…",
       arcEmpty: "No archives yet. Hit “Back up now” to save sessions, settings and skills.",
+      arcSearchPlaceholder: "Search title, id…",
+      arcSearchCount: "Showing {shown} of {total} archives",
+      arcSearchEmpty: "No matching archives.",
+      arcSearchClear: "Clear search",
       arcCreated: "Archived: {sessions} sessions, {files} files, {size}",
       arcCreatedPruned: "Archived: {sessions} sessions, {files} files, {size}; pruned {pruned} old archives to stay within the retention limit",
       arcVerify: "Verify",
@@ -2515,6 +2523,8 @@ window.__ModuleLoader__.load({
       const [note, setNote] = useState(null);
       const [confirmDelete, setConfirmDelete] = useState(null);
       const [confirmRestore, setConfirmRestore] = useState(null);
+      // 0.8.4 存档列表搜索：搜索词留在组件状态，refresh 后仍生效；过滤只影响列表展示，不改 archives 原始数据。
+      const [archiveQuery, setArchiveQuery] = useState("");
       // 0.3.0 导出/导入：fileRef 指向隐藏的 <input type=file>；importPreview 是 dryRun 预览结果。
       const fileRef = useRef(null);
       const [importPreview, setImportPreview] = useState(null);
@@ -2538,6 +2548,16 @@ window.__ModuleLoader__.load({
 
       const enabled = status === null ? true : status.archiveEnabled !== false;
       const archives = Array.isArray(list?.archives) ? list.archives : [];
+      const archiveQueryLc = archiveQuery.trim().toLowerCase();
+      const archiveFiltering = archiveQueryLc !== "";
+      const archiveMatches = (a) => {
+        if (!archiveFiltering) return true;
+        const hay = [a?.title, a?.name, a?.label, a?.id]
+          .filter((v) => typeof v === "string" && v !== "")
+          .join(" ").toLowerCase();
+        return hay.includes(archiveQueryLc);
+      };
+      const visibleArchives = archives.filter(archiveMatches);
       const act = async (key, fn) => {
         if (busy !== "") return { ok: false, skipped: true };
         setBusy(key);
@@ -2811,7 +2831,7 @@ window.__ModuleLoader__.load({
           h("button", { type: "button", className: "ngp-tbtn ngp-tbtn--primary", disabled: busy !== "", onClick: () => void onImportConfirm() }, T("arcImportConfirm")),
           h("button", { type: "button", className: "ngp-tbtn", onClick: () => setImportPreview(null) }, T("arcImportCancel"))));
 
-      const rows = archives.map((a) => {
+      const rows = visibleArchives.map((a) => {
         const deleting = confirmDelete === a.id;
         const opened = detail !== null && detail.id === a.id;
         return h("div", { key: a.id, className: "ngp-arc" },
@@ -2849,15 +2869,41 @@ window.__ModuleLoader__.load({
                 confirming ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setConfirmRestore(null) }, T("arcCancel")) : null);
             }));
 
+      const searchBox = archives.length > 0 ? h("div", { className: "ngp-arc-search" },
+        h("input", {
+          type: "search",
+          className: "ngp-input ngp-arc-search-input",
+          "data-dsh-ngplus-archive-search": "1",
+          value: archiveQuery,
+          placeholder: T("arcSearchPlaceholder"),
+          "aria-label": T("arcSearchPlaceholder"),
+          onChange: (e) => setArchiveQuery(e.target.value)
+        }),
+        archiveFiltering
+          ? h("span", { className: "ngp-row__hint" }, T("arcSearchCount", { shown: visibleArchives.length, total: archives.length }))
+          : null,
+        archiveFiltering
+          ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setArchiveQuery("") }, T("arcSearchClear"))
+          : null)
+        : null;
+
+      const searchEmpty = archiveFiltering && visibleArchives.length === 0
+        ? h("div", { className: "ngp-menu-empty" },
+            h("div", null, T("arcSearchEmpty")),
+            h("button", { type: "button", className: "ngp-tbtn", onClick: () => setArchiveQuery("") }, T("arcSearchClear")))
+        : null;
+
       return h("div", { className: "ngp-root ngp-arc-panel" },
         header,
         coinstall,
         controls,
         autoInfo,
+        searchBox,
         h("div", { className: "ngp-arc-muted" }, T("arcTransferHint")),
         noteBox,
         importBox,
         archives.length === 0 && list !== null ? h("div", { className: "ngp-menu-empty" }, T("arcEmpty")) : null,
+        searchEmpty,
         rows.length > 0 ? h("div", { className: "ngp-arc-list" }, rows) : null,
         detailBox,
         h(GovernanceSection, { ctx: props.ctx, T }));
@@ -3756,6 +3802,8 @@ window.__ModuleLoader__.load({
             ".ngp-arc-title{display:flex;align-items:center;gap:8px;font-size:var(--ngp-fs-md);font-weight:600}",
             ".ngp-arc-muted{font-size:var(--ngp-fs-xs);color:var(--ngp-txt-3)}",
             ".ngp-arc-controls{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ngp-gap-2)}",
+            ".ngp-arc-search{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ngp-gap-2)}",
+            ".ngp-arc-search .ngp-arc-search-input{flex:1 1 220px;box-sizing:border-box}",
             ".ngp-arc-list{display:flex;flex-direction:column;gap:var(--ngp-gap-2)}",
             ".ngp-arc{border:1px solid var(--ngp-border);border-radius:var(--ngp-radius-md);padding:10px 12px;display:flex;flex-direction:column;gap:var(--ngp-gap-2);background:transparent}",
             ".ngp-arc--detail{background:var(--ngp-surface-2)}",
