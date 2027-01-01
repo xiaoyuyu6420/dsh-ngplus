@@ -1250,6 +1250,14 @@ window.__ModuleLoader__.load({
     }
     // 0.7.4：收藏导入。接受 JSON 数组、JSON 对象 { favorites: [...] }，或纯文本行（每行一条，sessionId 记空、turn 记 0）。
     // 逐条 trim、去空；正文超长截断到 FAVORITE_TEXT_MAX 字并打 truncated 标记；id/at/sessionTitle 等内部字段一律忽略。
+    // 0.8.8：纯文本行模式剥离行首 Markdown 列表前缀；JSON 数组 / { favorites: [...] } 路径不动。
+    // 去掉行首空白后，无序 - * + • 或 1-3 位编号（. / )）后跟至少一个空白，剥离一次并再次 trim；剥离后为空则返回 ""。
+    function stripFavListBullet(line) {
+      const head = typeof line === "string" ? line.replace(/^\s+/, "") : "";
+      if (head === "") return "";
+      const m = head.match(/^(?:[-*+•]|\d{1,3}[.)])\s+/);
+      return m === null ? head.trim() : head.slice(m[0].length).trim();
+    }
     function parseFavoritesImport(raw) {
       let parsed;
       try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
@@ -1259,8 +1267,9 @@ window.__ModuleLoader__.load({
       else if (parsed === undefined) items = null;
       else throw new Error("not a favorites array");
       const picked = [];
-      const pushItem = (text, sessionId, turn) => {
-        const clean = typeof text === "string" ? text.trim() : "";
+      const pushItem = (text, sessionId, turn, opts = {}) => {
+        let clean = typeof text === "string" ? text : "";
+        clean = opts.stripBullet ? stripFavListBullet(clean) : clean.trim();
         if (clean === "") return;
         const truncated = clean.length > FAVORITE_TEXT_MAX;
         picked.push({
@@ -1271,7 +1280,7 @@ window.__ModuleLoader__.load({
         });
       };
       if (items === null) {
-        for (const line of raw.split("\n")) pushItem(line, "", 0);
+        for (const line of raw.split("\n")) pushItem(line, "", 0, { stripBullet: true });
       } else {
         for (const it of items) {
           if (it === null || typeof it !== "object") continue;
