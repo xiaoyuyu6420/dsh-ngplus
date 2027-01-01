@@ -212,6 +212,7 @@ window.__ModuleLoader__.load({
       phraseSortDefault: "默认",
       phraseSortRecent: "最近使用",
       phraseSortMost: "最常用",
+      phraseUsedCount: "已用 {count} 次",
       phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
       exportSession: "导出会话为 Markdown",
@@ -550,6 +551,7 @@ window.__ModuleLoader__.load({
       phraseSortDefault: "Default",
       phraseSortRecent: "Recent",
       phraseSortMost: "Most used",
+      phraseUsedCount: "Used {count}×",
       phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
       exportSession: "Export session as Markdown",
@@ -2400,17 +2402,24 @@ window.__ModuleLoader__.load({
                                 ...[["default", "phraseSortDefault"], ["recent", "phraseSortRecent"], ["most", "phraseSortMost"]].map(([mode, key]) =>
                                   h("button", { type: "button", className: `ngp-chip${phraseSort === mode ? " ngp-chip--active" : ""}`, "data-dsh-ngplus-phrase-sort": mode, onClick: () => setPhraseSort(mode) }, t(key)))),
                               visiblePhrases.length === 0 ? h("div", { className: "ngp-menu-empty" }, phrases.length === 0 ? t("phraseEmpty") : t("phraseNoMatch")) : null,
-                              visibleSortedPhrases.map((p, i) => h("div", { key: `${p.title}-${p.text.slice(0, 12)}`, className: "ngp-fav" },
-                                h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => { touchPhrase(p); insert(p.text); } },
-                                  h("span", { className: "ngp-row__label" }, p.title),
-                                  p.tags.length > 0 ? h("span", { className: "ngp-row__hint" }, p.tags.join("、")) : null),
-                                h("button", {
-                                  type: "button", className: "ngp-tbtn", "data-dsh-ngplus-phrase-copy": "1",
-                                  title: t("phraseCopy"), "aria-label": t("phraseCopy"),
-                                  onClick: () => void onCopyPhrase(p)
-                                }, t("phraseCopy")),
-                                h("button", { type: "button", className: "ngp-tbtn", title: t("phraseEdit"), "aria-label": t("phraseEdit"), onClick: () => openEditPhrase(p, phrases.indexOf(p)) }, t("phraseEdit")),
-                                h("button", { type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("phraseRemove"), "aria-label": t("phraseRemove"), onClick: () => removePhrase(phrases.indexOf(p)) }, "×"))),
+                              visibleSortedPhrases.map((p) => {
+                                const phraseStat = phraseStatOf(p);
+                                const usageHint = phraseStat && phraseStat.count > 0
+                                  ? h("span", { className: "ngp-row__hint", "data-dsh-ngplus-phrase-usage": "1" }, t("phraseUsedCount", { count: phraseStat.count }))
+                                  : null;
+                                return h("div", { key: `${p.title}-${p.text.slice(0, 12)}`, className: "ngp-fav" },
+                                  h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => { touchPhrase(p); insert(p.text); } },
+                                    h("span", { className: "ngp-row__label" }, p.title),
+                                    p.tags.length > 0 ? h("span", { className: "ngp-row__hint" }, p.tags.join("、")) : null,
+                                    usageHint),
+                                  h("button", {
+                                    type: "button", className: "ngp-tbtn", "data-dsh-ngplus-phrase-copy": "1",
+                                    title: t("phraseCopy"), "aria-label": t("phraseCopy"),
+                                    onClick: () => void onCopyPhrase(p)
+                                  }, t("phraseCopy")),
+                                  h("button", { type: "button", className: "ngp-tbtn", title: t("phraseEdit"), "aria-label": t("phraseEdit"), onClick: () => openEditPhrase(p, phrases.indexOf(p)) }, t("phraseEdit")),
+                                  h("button", { type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("phraseRemove"), "aria-label": t("phraseRemove"), onClick: () => removePhrase(phrases.indexOf(p)) }, "×"));
+                              }),
                               phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,
                               h("div", { className: "ngp-foot ngp-foot--spaced" },
                                 h("button", { type: "button", className: "ngp-tbtn", onClick: openAddPhrase }, t("phraseAdd")),

@@ -338,5 +338,6 @@
   "phraseSortLabel": "Sort",
   "phraseSortDefault": "Default",
   "phraseSortRecent": "Recent",
-  "phraseSortMost": "Most used"
+  "phraseSortMost": "Most used",
+  "phraseUsedCount": "Used {count}×"
 }
