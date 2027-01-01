@@ -7,6 +7,8 @@
  *   1) 导出形状：JSON 数组 [{ text, sessionId, turn }]；不带内部 id / at / sessionTitle
  *   2) 导入三种格式：JSON 数组、{ favorites: [...] } 包装对象、纯文本行（sessionId 记空、turn 记 0）
  *   3) 逐条 trim、空条目丢弃；正文超长截断到 4000 字并计入 truncated
+ *   3b) 0.8.8：纯文本行剥离 Markdown 列表前缀（- * + • / 1. 12) 等），JSON 路径不剥离；
+ *       无空格不剥离、仅前缀行跳过、清洗后再去重 / 截断 / 计数
  *   4) 按 sessionId + turn + text 去重合并，与现有收藏重复的跳过
  *   5) 上限沿用 100 条，超出丢弃并计入 dropped；存储不扩容
  *   6) 坏 JSON（对象但无 favorites 字段）、全无有效条目、空输入 → 不写入存储
@@ -320,6 +322,116 @@ const plain = readFavorites();
 check("纯文本条目 sessionId 记空、turn 记 0",
   plain.length === 2 && plain.every((f) => f.sessionId === "" && f.turn === 0),
   JSON.stringify(plain));
+
+// ============ 4b) 0.8.8：纯文本行 Markdown 列表前缀清洗 ============
+console.log("[smoke-favorites-io] 0.8.8 列表前缀清洗");
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+let areaB = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaB, [
+  "- 甲",
+  "* 乙",
+  "+ 丙",
+  "• 丁",
+  "1. 戊",
+  "12) 己",
+  "3) 庚"
+].join("\n"));
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+doneNote = textNodes(tree).find((c) => c.startsWith("favImportDone"));
+check("列表前缀清洗：added=7", doneNote === `favImportDone|${JSON.stringify({ added: 7, dups: 0, truncated: 0, dropped: 0 })}`, doneNote ?? "无提示");
+const cleaned = readFavorites();
+const textsB = cleaned.map((f) => f.text);
+check("`- ` 前缀剥离", textsB.includes("甲"), JSON.stringify(textsB));
+check("`* ` 前缀剥离", textsB.includes("乙"), JSON.stringify(textsB));
+check("`+ ` 前缀剥离", textsB.includes("丙"), JSON.stringify(textsB));
+check("`• ` 前缀剥离", textsB.includes("丁"), JSON.stringify(textsB));
+check("`1. ` 前缀剥离", textsB.includes("戊"), JSON.stringify(textsB));
+check("`12) ` 前缀剥离", textsB.includes("己"), JSON.stringify(textsB));
+check("`3) ` 前缀剥离", textsB.includes("庚"), JSON.stringify(textsB));
+
+// 无空格 / 多位编号不剥离：原样保留
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaB = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaB, "-foo\n*bar\n1.foo\n1234. 四位编号");
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+const textsNoSpace = readFavorites().map((f) => f.text);
+check("`-foo` 无空格不剥离", textsNoSpace.includes("-foo"), JSON.stringify(textsNoSpace));
+check("`*bar` 无空格不剥离", textsNoSpace.includes("*bar"), JSON.stringify(textsNoSpace));
+check("`1.foo` 无空格不剥离", textsNoSpace.includes("1.foo"), JSON.stringify(textsNoSpace));
+check("四位编号 `1234.` 不剥离", textsNoSpace.includes("1234. 四位编号"), JSON.stringify(textsNoSpace));
+
+// 纯空白 / 仅前缀行跳过
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaB = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaB, "- \n*   \n   \n唯一正文");
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+doneNote = textNodes(tree).find((c) => c.startsWith("favImportDone"));
+check("仅前缀/空白行跳过：added=1", doneNote === `favImportDone|${JSON.stringify({ added: 1, dups: 0, truncated: 0, dropped: 0 })}`, doneNote ?? "无提示");
+check("存储仅 1 条正文", readFavorites().length === 1 && readFavorites()[0].text === "唯一正文", JSON.stringify(readFavorites()));
+
+// JSON 数组路径：行首列表前缀不剥离
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaB = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaB, JSON.stringify([{ text: "- 甲" }, { text: "* 乙" }, { text: "1. 丙" }]));
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+const textsJson = readFavorites().map((f) => f.text);
+check("JSON 路径 `- 甲` 不剥离", textsJson.includes("- 甲"), JSON.stringify(textsJson));
+check("JSON 路径 `* 乙` 不剥离", textsJson.includes("* 乙"), JSON.stringify(textsJson));
+check("JSON 路径 `1. 丙` 不剥离", textsJson.includes("1. 丙"), JSON.stringify(textsJson));
+
+// 清洗后去重：`- 甲` 与 `甲` 视为重复
+resetInstance();
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaB = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaB, "- 甲\n甲");
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+doneNote = textNodes(tree).find((c) => c.startsWith("favImportDone"));
+check("清洗后去重：added=1 dups=1", doneNote === `favImportDone|${JSON.stringify({ added: 1, dups: 1, truncated: 0, dropped: 0 })}`, doneNote ?? "无提示");
+
+// 4000 截断按清洗后正文：前缀 + 超长正文
+resetInstance();
+const longText2 = "字".repeat(FAVORITE_TEXT_MAX + 10);
+tree = render();
+tree = await openFavorites(tree);
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+areaB = allByAttr(tree, "placeholder").find((d) => d.props.placeholder === "favImportHint");
+setInputValue(areaB, `- ${longText2}`);
+tree = render();
+clickBtn(buttonsByText(tree, "favImport")[0]);
+tree = render();
+doneNote = textNodes(tree).find((c) => c.startsWith("favImportDone"));
+check("清洗后截断：truncated=1 added=1", doneNote === `favImportDone|${JSON.stringify({ added: 1, dups: 0, truncated: 1, dropped: 0 })}`, doneNote ?? "无提示");
+check("落盘正文截到 4000 字", readFavorites()[0].text.length === FAVORITE_TEXT_MAX, `len=${readFavorites()[0].text.length}`);
 
 // ============ 5) 超长正文截断 ============
 console.log("[smoke-favorites-io] 超长正文截断");
