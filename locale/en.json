@@ -339,5 +339,8 @@
   "phraseSortDefault": "Default",
   "phraseSortRecent": "Recent",
   "phraseSortMost": "Most used",
-  "phraseUsedCount": "Used {count}×"
+  "phraseUsedCount": "Used {count}×",
+  "phraseStatsClear": "Clear usage stats",
+  "phraseStatsClearConfirm": "Clear it?",
+  "phraseStatsCleared": "Usage stats cleared."
 }

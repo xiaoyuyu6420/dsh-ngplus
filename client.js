@@ -213,6 +213,9 @@ window.__ModuleLoader__.load({
       phraseSortRecent: "最近使用",
       phraseSortMost: "最常用",
       phraseUsedCount: "已用 {count} 次",
+      phraseStatsClear: "清空使用统计",
+      phraseStatsClearConfirm: "确认清空？",
+      phraseStatsCleared: "使用统计已清空。",
       phraseTitleHint: "每行一条；可写成「标题 | 内容」，不写标题就取开头几个字",
       restReminder: "休息提醒",
       exportSession: "导出会话为 Markdown",
@@ -552,6 +555,9 @@ window.__ModuleLoader__.load({
       phraseSortRecent: "Recent",
       phraseSortMost: "Most used",
       phraseUsedCount: "Used {count}×",
+      phraseStatsClear: "Clear usage stats",
+      phraseStatsClearConfirm: "Clear it?",
+      phraseStatsCleared: "Usage stats cleared.",
       phraseTitleHint: "One per line; use 'title | text', or leave the title out to use the beginning of the text",
       restReminder: "Rest reminder",
       exportSession: "Export session as Markdown",
@@ -1929,6 +1935,7 @@ window.__ModuleLoader__.load({
       const [phraseIo, setPhraseIo] = useState(null);
       const [importDraft, setImportDraft] = useState("");
       const [phraseNote, setPhraseNote] = useState(null);
+      const [phraseStatsConfirm, setPhraseStatsConfirm] = useState(false);
       const [exportNote, setExportNote] = useState("");
 
       useEffect(() => {
@@ -1946,7 +1953,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, sessionId, rewindBlocked]);
 
-      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); setActionIo(null); setActionImportDraft(""); setActionNote(null); setHistoryQuery(""); setHistoryIo(null); setHistoryNote(null); };
+      const close = () => { setOpen(false); setView("root"); setPhraseIo(null); setImportDraft(""); setPhraseNote(null); setPhraseStatsConfirm(false); setExportNote(""); setPhraseQuery(""); setPhraseTag(""); setPhraseForm(null); setFavIo(null); setFavImportDraft(""); setFavNote(null); setActionIo(null); setActionImportDraft(""); setActionNote(null); setHistoryQuery(""); setHistoryIo(null); setHistoryNote(null); };
       // 点菜单外部任意处收起菜单(此前只能再点一次「快捷」或选一项才能关)
       const rootRef = useRef(null);
       const kbdFocusRef = useRef(null);
@@ -2022,6 +2029,7 @@ window.__ModuleLoader__.load({
         setPhraseIo(null);
         setImportDraft("");
         setPhraseNote(null);
+        setPhraseStatsConfirm(false);
         setPhraseQuery("");
         setPhraseTag("");
         setPhraseForm(null);
@@ -2087,6 +2095,14 @@ window.__ModuleLoader__.load({
         savePhraseObjects(next);
         setPhrases(next);
         if (removed) dropPhraseStat(removed);
+      };
+      // 0.9.0：两步确认后清空全部使用统计；只写 phraseStats 存储与 state，不动片段列表 / 过滤 / 排序选择。
+      const clearPhraseStats = () => {
+        const next = {};
+        persistPhraseStats(next);
+        setPhraseStats(next);
+        setPhraseStatsConfirm(false);
+        setPhraseNote({ tone: "info", text: t("phraseStatsCleared") });
       };
       // 0.8.2：收藏一键转存为常用提示词片段；只写片段库，不关闭菜单、不填入输入框。
       const saveFavAsPhrase = (fav) => {
@@ -2424,7 +2440,19 @@ window.__ModuleLoader__.load({
                               h("div", { className: "ngp-foot ngp-foot--spaced" },
                                 h("button", { type: "button", className: "ngp-tbtn", onClick: openAddPhrase }, t("phraseAdd")),
                                 h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("export"); setPhraseNote(null); } }, t("phraseExport")),
-                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("import"); setImportDraft(""); setPhraseNote(null); } }, t("phraseImport")))))
+                                h("button", { type: "button", className: "ngp-tbtn", onClick: () => { setPhraseIo("import"); setImportDraft(""); setPhraseNote(null); } }, t("phraseImport"))),
+                              Object.keys(phraseStats).length > 0
+                                ? h("div", { className: "ngp-foot ngp-foot--spaced" },
+                                    h("button", {
+                                      type: "button",
+                                      className: phraseStatsConfirm ? "ngp-tbtn ngp-tbtn--danger" : "ngp-tbtn",
+                                      "data-dsh-ngplus-phrase-stats-clear": "1",
+                                      onClick: () => (phraseStatsConfirm ? clearPhraseStats() : setPhraseStatsConfirm(true))
+                                    }, t(phraseStatsConfirm ? "phraseStatsClearConfirm" : "phraseStatsClear")),
+                                    phraseStatsConfirm
+                                      ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setPhraseStatsConfirm(false) }, t("cancel"))
+                                      : null)
+                                : null))
               : view === "actions"
                 ? h("div", { className: "ngp-menu__body", "data-dsh-ngplus-actions-view": "1" },
                     menuRow(t("quickBack"), () => setView("root"), { icon: ChevronLeftIcon, chevron: false }),
