@@ -147,6 +147,7 @@ window.__ModuleLoader__.load({
       phraseExport: "导出片段",
       phraseImport: "导入片段",
       phraseCopy: "复制",
+      phraseCopied: "片段正文已复制。",
       phraseExportHint: "下面是当前片段的 JSON，可手动复制，或点「复制」",
       phraseImportHint: "粘贴 JSON 数组，或每行一条：标题 | 内容",
       phraseImportEmpty: "先粘贴要导入的内容。",
@@ -479,6 +480,7 @@ window.__ModuleLoader__.load({
       phraseExport: "Export phrases",
       phraseImport: "Import phrases",
       phraseCopy: "Copy",
+      phraseCopied: "Prompt text copied.",
       phraseExportHint: "JSON for the current phrases below; copy it manually or hit Copy",
       phraseImportHint: "Paste a JSON array, or one line per phrase: title | text",
       phraseImportEmpty: "Paste something to import first.",
@@ -2126,6 +2128,11 @@ window.__ModuleLoader__.load({
         const ok = await runGuarded(() => copyText(phraseExportJson()));
         setPhraseNote(ok.ok && ok.value === true ? { tone: "info", text: t("copyDone") } : { tone: "error", text: t("copyFailed") });
       };
+      // 0.8.3：复制单条片段正文到剪贴板；只写剪贴板与面板 note，不关闭菜单、不填入输入框、不计使用统计（0.8.1 统计只在点击填入时更新）。
+      const onCopyPhrase = async (p) => {
+        const ok = await runGuarded(() => copyText(typeof p.text === "string" ? p.text : ""));
+        setPhraseNote(ok.ok && ok.value === true ? { tone: "info", text: t("phraseCopied") } : { tone: "error", text: t("copyFailed") });
+      };
       const onImportPhrases = () => {
         const raw = importDraft.trim();
         if (raw === "") { setPhraseNote({ tone: "error", text: t("phraseImportEmpty") }); return; }
@@ -2341,6 +2348,11 @@ window.__ModuleLoader__.load({
                                 h("button", { type: "button", className: "ngp-row ngp-fav__main", title: p.text, onClick: () => { touchPhrase(p); insert(p.text); } },
                                   h("span", { className: "ngp-row__label" }, p.title),
                                   p.tags.length > 0 ? h("span", { className: "ngp-row__hint" }, p.tags.join("、")) : null),
+                                h("button", {
+                                  type: "button", className: "ngp-tbtn", "data-dsh-ngplus-phrase-copy": "1",
+                                  title: t("phraseCopy"), "aria-label": t("phraseCopy"),
+                                  onClick: () => void onCopyPhrase(p)
+                                }, t("phraseCopy")),
                                 h("button", { type: "button", className: "ngp-tbtn", title: t("phraseEdit"), "aria-label": t("phraseEdit"), onClick: () => openEditPhrase(p, phrases.indexOf(p)) }, t("phraseEdit")),
                                 h("button", { type: "button", className: "ngp-tbtn ngp-fav__remove", title: t("phraseRemove"), "aria-label": t("phraseRemove"), onClick: () => removePhrase(phrases.indexOf(p)) }, "×"))),
                               phraseNote !== null ? h("div", { className: phraseNote.tone === "error" ? "ngp-note ngp-note--error" : "ngp-note ngp-note--info" }, phraseNote.text) : null,

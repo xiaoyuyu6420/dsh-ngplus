@@ -52,6 +52,7 @@
   "phraseExport": "Export phrases",
   "phraseImport": "Import phrases",
   "phraseCopy": "Copy",
+  "phraseCopied": "Prompt text copied.",
   "phraseExportHint": "JSON for the current phrases below; copy it manually or hit Copy",
   "phraseImportHint": "Paste a JSON array, or one line per phrase: title | text",
   "phraseImportEmpty": "Paste something to import first.",
