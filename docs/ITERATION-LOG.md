@@ -29,4 +29,4 @@
 | 0.8.9 | v0.8.9 | f81858e | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、15 个 smoke 全过（phrase-usage-display 37/37）、0.3 契约 20/20；真机走查 docs/walkthrough-0.8.9.md；Release 资产 2,080,661 B HTTP 200 | 通过：5 行中仅用过的 2 条显示「已用 2/4 次」，点击填入后重开显示「已用 5 次」；新增 1 键四处同步 | 未见统计 span 的排版/深色模式真机走查；未跑三宿主全量 |
 | 0.9.0 | v0.9.0 | d4c7632 | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、16 个 smoke 全过（phrase-stats-clear 40/40）、全量三宿主：契约 20/20×3、e2e-host 21/21×3、e2e-turn 48/48 & 46/46×2、e2e-archive 53/53×3；真机走查 docs/walkthrough-0.9.0.md；Release 资产 2,081,141 B HTTP 200 | 通过：入口仅在有统计时显示；首点变「确认清空？」统计仍在，二点后次数 span 消失、storage 为 {}、提示「使用统计已清空。」；新增 3 键四处同步 | 取消/再计数/排序回退仅 smoke；未跑真机长文案换行 |
 | 0.9.1 | v0.9.1 | 61b357d | ZIP 27/27、host 77/77、doctor 14/14、静态 PASS、16 个 smoke 全过（favorites-io 73/73）、0.3 契约 20/20；真机走查 docs/walkthrough-0.9.1.md；Release 资产 2,081,634 B HTTP 200 | 通过：5 行导入后引用块/列表/任务复选框按顺序剥离，无空格复选框保留；零新增键 | 全角/其它勾选记号未支持；未跑三宿主全量 |
-| 0.9.2 | v0.9.2 | pending | pending | pending | pending |
+| 0.9.2 | v0.9.2 | bca2e2a | 纯文档：node --check、静态 PASS、host 77/77、契约 20/20 复核通过（代码未变）；Release 资产 2,081,795 B HTTP 200 | 通过：新增 docs/FEATURES.md 功能速查并加 README 链接 | 人工汇总文档未做外部读者可用性测试；未重跑 16 个 smoke（代码未变） |
