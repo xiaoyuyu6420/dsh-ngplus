@@ -972,6 +972,36 @@ window.__ModuleLoader__.load({
     function cmpReportNum(v) {
       return typeof v === "number" && Number.isFinite(v) ? String(v) : "—";
     }
+    // 0.8.6：逐轮元信息格式化——与 Timeline 口径一致（<1000ms 用 N ms，<60s 一位小数/整数 s，分钟 m__s）
+    function cmpReportFmtDuration(ms) {
+      if (typeof ms !== "number" || !Number.isFinite(ms)) return null;
+      if (ms < 1000) return `${ms} ms`;
+      if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+      return `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
+    }
+    function cmpReportFmtCount(n) {
+      return typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("en-US") : "0";
+    }
+    // 0.8.6：逐轮元信息行。数据源为 timeline 行（read.byTurn 按轮次号匹配）；
+    // 各段（耗时 / token / 改动文件）缺失即省略，三段全缺则返回 ""，不输出该行。
+    function cmpReportTurnMeta(row, read, S) {
+      if (row === null || typeof row !== "object") return "";
+      const tl = read && read.byTurn && typeof read.byTurn.get === "function" ? read.byTurn.get(row.turn) : null;
+      if (tl === null || typeof tl !== "object") return "";
+      const parts = [];
+      const dur = cmpReportFmtDuration(tl.durationMs);
+      if (dur !== null) parts.push(S.turnDuration.replace("{v}", dur));
+      if (tl.usageReported === true && tl.tokens !== null && typeof tl.tokens === "object") {
+        parts.push(S.turnTokens
+          .replace("{input}", cmpReportFmtCount(tl.tokens.input))
+          .replace("{output}", cmpReportFmtCount(tl.tokens.output)));
+      }
+      const files = tl.changedFiles ?? null;
+      const fileTotal = Number.isInteger(files?.total) ? files.total : 0;
+      if (fileTotal > 0) parts.push(S.turnFiles.replace("{n}", String(fileTotal)));
+      return parts.length === 0 ? "" : `_${parts.join(" · ")}_`;
+    }
+
     function buildCompareReport(opts) {
       const compare = opts && typeof opts === "object" ? opts.compare : null;
       const readLeft = opts && typeof opts === "object" ? opts.readLeft : null;
@@ -1026,7 +1056,7 @@ window.__ModuleLoader__.load({
       lines.push(readingBlock(S.sideRight, right, readRight));
       lines.push("");
 
-      const sideTurnsBlock = (sideLabel, sess, turns) => {
+      const sideTurnsBlock = (sideLabel, sess, turns, read) => {
         const body = [`### ${sideLabel}（#${cmpReportShortId(sess.sessionId)}）`];
         const diverged = identical ? [] : turns.slice(startIdx);
         if (diverged.length === 0) {
@@ -1039,6 +1069,8 @@ window.__ModuleLoader__.load({
           const replyRaw = typeof row.reply === "string" ? row.reply : (typeof row.answer === "string" ? row.answer : "");
           const reply = cmpReportSeg(replyRaw);
           body.push(`### ${S.turnNo.replace("{n}", cmpReportNum(row.turn))}`);
+          const meta = cmpReportTurnMeta(row, read, S);
+          if (meta !== "") body.push(meta);
           body.push(`**${S.ask}：**`);
           body.push(prompt === "" ? S.empty : prompt);
           body.push(`**${S.answer}：**`);
@@ -1052,9 +1084,9 @@ window.__ModuleLoader__.load({
 
       lines.push(`## ${S.sectionTurns}`);
       lines.push("");
-      lines.push(sideTurnsBlock(S.sideLeft, left, leftTurns));
+      lines.push(sideTurnsBlock(S.sideLeft, left, leftTurns, readLeft));
       lines.push("");
-      lines.push(sideTurnsBlock(S.sideRight, right, rightTurns));
+      lines.push(sideTurnsBlock(S.sideRight, right, rightTurns, readRight));
 
       const markdown = `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
       const fileName = `ngplus-compare-${cmpReportShortId(left.sessionId)}-${cmpReportShortId(right.sessionId)}.md`;
@@ -3488,7 +3520,10 @@ window.__ModuleLoader__.load({
           ask: T("cmpReportAsk"), answer: T("cmpReportAnswer"), empty: T("cmpReportEmpty"),
           truncated: T("cmpReportTruncated"), turnNo: T("cmpReportTurnNo"),
           sideFailed: T("cmpReportSideFailed"), noContent: T("cmpReportNoContent"),
-          yes: T("cmpReportYes"), no: T("cmpReportNo")
+          yes: T("cmpReportYes"), no: T("cmpReportNo"),
+          // 0.8.6：逐轮元信息复用 Timeline 既有文案键（耗时 / 入出 token / 改动文件）
+          turnDuration: T("timelineDuration"), turnTokens: T("timelineTokens"),
+          turnFiles: T("timelineChanged")
         };
         const cmpReport = reportPhaseOk && reportHasData
           ? buildCompareReport({ compare, readLeft, readRight, nowISO: new Date().toISOString(), strings: reportStrings })

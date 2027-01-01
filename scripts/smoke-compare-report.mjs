@@ -37,11 +37,16 @@ const SKEYS = [
   "metaIdentical", "metaShared", "metaDiverge", "sectionReadings", "sectionTurns",
   "colTurns", "colDuration", "colInput", "colOutput", "colFiles",
   "noUsage", "noTokensUnit", "sideLeft", "sideRight", "ask", "answer", "empty",
-  "truncated", "turnNo", "sideFailed", "noContent", "yes", "no"
+  "truncated", "turnNo", "sideFailed", "noContent", "yes", "no",
+  // 0.8.6：逐轮元信息三段（复用 Timeline 文案键）
+  "turnDuration", "turnTokens", "turnFiles"
 ];
 const plainStrings = Object.fromEntries(SKEYS.map((k) => [k, k]));
 plainStrings.relationAtSeq = "fork {n}";
 plainStrings.turnNo = "turn {n}";
+plainStrings.turnDuration = "耗时 {v}";
+plainStrings.turnTokens = "入 {input} · 出 {output}";
+plainStrings.turnFiles = "改动 {n} 个文件";
 
 // ---- 最小 React hook 桩 ----
 const current = { instance: null };
@@ -101,7 +106,8 @@ const expectedStrings = {
   colInput: "cmpReportColInput", colOutput: "cmpReportColOutput", colFiles: "cmpReportColFiles",
   noUsage: "cmpReportNoUsage", noTokensUnit: "cmpReportNoTokensUnit", sideLeft: "cmpReportSideLeft", sideRight: "cmpReportSideRight",
   ask: "cmpReportAsk", answer: "cmpReportAnswer", empty: "cmpReportEmpty", truncated: "cmpReportTruncated",
-  turnNo: "cmpReportTurnNo", sideFailed: "cmpReportSideFailed", noContent: "cmpReportNoContent", yes: "cmpReportYes", no: "cmpReportNo"
+  turnNo: "cmpReportTurnNo", sideFailed: "cmpReportSideFailed", noContent: "cmpReportNoContent", yes: "cmpReportYes", no: "cmpReportNo",
+  turnDuration: "timelineDuration", turnTokens: "timelineTokens", turnFiles: "timelineChanged"
 };
 
 function lineageTree() {
@@ -251,6 +257,41 @@ check("空回答写 empty（（空））", full.markdown.includes("**answer：**
 check("文件名 ngplus-compare-<短id>-<短id>.md",
   /^ngplus-compare-[A-Za-z0-9-]{1,8}-[A-Za-z0-9-]{1,8}\.md$/.test(full.fileName), full.fileName);
 check("文件名取左右前 8 字符", full.fileName === "ngplus-compare-sess-aaa-sess-bbb.md", full.fileName);
+
+// ---- 0.8.6：逐轮元信息（耗时 / 入出 token / 改动文件，按轮次号匹配 timeline 行） ----
+const readLeftMeta = {
+  byTurn: new Map([
+    [2, { turn: 2, durationMs: 146, usageReported: true, tokens: { input: 20, output: 10 }, changedFiles: { total: 1 } }],
+    [3, { turn: 3, durationMs: 3200, usageReported: false, tokens: null, changedFiles: { total: 0 } }]
+  ]),
+  duration: 3346, input: 20, output: 10, files: 1, anyUsage: true, count: 3, missing: 1
+};
+const readRightMeta = {
+  byTurn: new Map([
+    [2, { turn: 2, durationMs: null, usageReported: true, tokens: { input: 5000, output: 300 }, changedFiles: { total: 2 } }]
+  ]),
+  duration: 0, input: 5000, output: 300, files: 2, anyUsage: true, count: 2, missing: 0
+};
+const metaReport = plugin.buildCompareReport({
+  compare: compareValue(), readLeft: readLeftMeta, readRight: readRightMeta,
+  nowISO: "t", strings: plainStrings
+});
+check("元信息：无 timeline 数据的旧报告不输出元信息行",
+  !full.markdown.includes("_耗时") && !full.markdown.includes("_入 "), "");
+check("元信息：左侧第 2 轮三段齐全（耗时 / 入出 token / 改动文件）",
+  metaReport.markdown.includes("_耗时 146 ms · 入 20 · 出 10 · 改动 1 个文件_"), "");
+check("元信息：元信息行位于轮次标题与「问」之间",
+  (() => {
+    const md = metaReport.markdown;
+    const head = md.indexOf("### turn 2");
+    const meta = md.indexOf("_耗时 146 ms");
+    const ask = md.indexOf("**ask：**", head);
+    return head >= 0 && meta > head && ask > meta;
+  })(), "");
+check("元信息：未上报 token / 无改动文件时仅保留耗时段",
+  metaReport.markdown.includes("_耗时 3.2 s_") && !metaReport.markdown.includes("_耗时 3.2 s_ · 入"), "");
+check("元信息：耗时缺失时省略耗时段，token 千分位",
+  metaReport.markdown.includes("_入 5,000 · 出 300 · 改动 2 个文件_"), "");
 
 // ---- identical 场景 ----
 const identicalCompare = {
