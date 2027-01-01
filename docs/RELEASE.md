@@ -55,7 +55,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 
 清空提示词使用统计（N17，里程碑）：
 - 常用提示词底部仅当存在统计时显示「清空使用统计」；两步确认（确认清空？/取消），确认后 `phraseStats` 置 `{}` 并持久化 `{}`；次数 span 消失、提示「使用统计已清空。」、入口隐藏；不影响片段/搜索/标签过滤/排序选中项；新键 3 个（`phraseStatsClear`/`phraseStatsClearConfirm`/`phraseStatsCleared`）四处同步；新增 smoke-phrase-stats-clear 40/40；全部 15 个既有 smoke 回归；
-- 全量三宿主 e2e：见下；真机走查 `docs/walkthrough-0.9.0.md`。
+- 全量三宿主 e2e：契约 20/20×3、e2e-host 21/21×3、e2e-turn 48/48 & 46/46×2、e2e-archive 53/53×3；真机走查 `docs/walkthrough-0.9.0.md`。
 
 ### 0.8.9（2027-01-01）
 
