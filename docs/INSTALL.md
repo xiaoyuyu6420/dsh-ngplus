@@ -25,7 +25,7 @@ DSH Desktop:**设置 → 插件 → 添加插件**,输入以下任一种:
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 
 # 或从 GitHub Release 的预构建 tarball(固定版本,不跟随 main)
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.8.9/dsh-ngplus-0.8.9.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.9.0/dsh-ngplus-0.9.0.tgz
 
 # npm 发布后:
 # dsh plugin --profile web add @xiaoyuyu6420/dsh-ngplus@0.6.1
@@ -118,7 +118,7 @@ tarball 内已含 `index.js`、`client.js`、`cordis.patch.yml`、`locale/`、`i
 # 升级(GitHub 渠道;npm 发布后把 github:... 换成 @xiaoyuyu6420/dsh-ngplus)
 dsh plugin --profile web add github:xiaoyuyu6420/dsh-ngplus
 # 或指定版本的 Release tarball
-dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.8.9/dsh-ngplus-0.8.9.tgz
+dsh plugin --profile web add https://github.com/xiaoyuyu6420/dsh-ngplus/releases/download/v0.9.0/dsh-ngplus-0.9.0.tgz
 
 # 卸载
 dsh plugin --profile web remove @xiaoyuyu6420/dsh-ngplus
