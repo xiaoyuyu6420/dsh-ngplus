@@ -344,7 +344,7 @@ check("无匹配过滤到 0 条", rows.length === 0, `rows=${rows.length}`);
 check("显示 arcSearchEmpty 无匹配空态", textNodes(tree).includes("arcSearchEmpty"), JSON.stringify(textNodes(tree)));
 check("不显示 arcEmpty（与暂无存档区分）", !textNodes(tree).includes("arcEmpty"), JSON.stringify(textNodes(tree)));
 const clearBtns = buttonsByText(tree, "arcSearchClear");
-check("提供清空搜索按钮", clearBtns.length >= 1, `clear=${clearBtns.length}`);
+check("无匹配时仅空态内提供一个清空搜索按钮", clearBtns.length === 1, `clear=${clearBtns.length}`);
 hint = textNodes(tree).find((c) => c.startsWith("arcSearchCount"));
 check("无匹配计数 shown=0 total=6", hint === `arcSearchCount|${JSON.stringify({ shown: 0, total: 6 })}`, hint ?? "无计数");
 

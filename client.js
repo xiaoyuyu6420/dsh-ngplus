@@ -2926,7 +2926,7 @@ window.__ModuleLoader__.load({
         archiveFiltering
           ? h("span", { className: "ngp-row__hint" }, T("arcSearchCount", { shown: visibleArchives.length, total: archives.length }))
           : null,
-        archiveFiltering
+        archiveFiltering && visibleArchives.length > 0
           ? h("button", { type: "button", className: "ngp-tbtn", onClick: () => setArchiveQuery("") }, T("arcSearchClear"))
           : null)
         : null;
