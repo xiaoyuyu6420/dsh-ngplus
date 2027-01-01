@@ -55,7 +55,7 @@ DSH_BIN=/tmp/dsh040-install/node_modules/.bin/dsh node scripts/e2e-archive.mjs
 
 收藏纯文本导入清洗 Markdown 列表前缀（N15）：
 - `parseFavoritesImport` 纯文本行分支剥离一次 `^(?:[-*+•]|\d{1,3}[.)])[ \t]+` 前缀后再 trim；清洗→去空→去重→4000 截断→上限 100；JSON 路径与导出形状不变；零新增文案键；smoke-favorites-io 35→55；
-- 全量三宿主 e2e 见下；真机走查 `docs/walkthrough-0.8.8.md`。
+- 全量三宿主 e2e：契约 20/20×3、e2e-host 21/21×3、e2e-turn 48/48 & 46/46×2、e2e-archive 53/53×3；真机走查 `docs/walkthrough-0.8.8.md`。
 
 ### 0.8.7（2027-01-01）
 
