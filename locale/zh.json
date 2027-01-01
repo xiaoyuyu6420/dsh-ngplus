@@ -52,6 +52,7 @@
   "phraseExport": "导出片段",
   "phraseImport": "导入片段",
   "phraseCopy": "复制",
+  "phraseCopied": "片段正文已复制。",
   "phraseExportHint": "下面是当前片段的 JSON，可手动复制，或点「复制」",
   "phraseImportHint": "粘贴 JSON 数组，或每行一条：标题 | 内容",
   "phraseImportEmpty": "先粘贴要导入的内容。",
